@@ -8,6 +8,8 @@ from openai import APIStatusError
 from .exceptions import *
 from .llm_error import LLMErrorCode
 from .llm_response import LLMResponse, StreamStats, LLMToolResponse, ToolCall, LLMStreamChunk, LLMStreamChunkType
+import os
+import uuid
 
 
 def _parse_usage(raw: Any) -> Dict[str, Any]:
@@ -103,6 +105,19 @@ class BaseLLMAdapter(ABC):
         """将 SDK 异常映射为统一 LLMException（子类可覆盖）"""
         return LLMException(str(e), LLMErrorCode.UNKNOWN_ERROR, cause=e)
 
+
+_OPENCODE_GO_MARKER = "opencode.ai/inference/go"
+
+
+def _opencode_go_headers(base_url: str) -> dict[str, str]:
+    if _OPENCODE_GO_MARKER not in (base_url or "").lower():
+        return {}
+    return {
+        "x-opencode-session": os.getenv("OPENCODE_SESSION_ID") or uuid.uuid4().hex,
+        "User-Agent": os.getenv("LLM_USER_AGENT", "mycode-agent/1.0"),
+    }
+
+
 class OpenAIAdapter(BaseLLMAdapter):
     """OpenAI兼容接口适配器（默认）
 
@@ -112,6 +127,10 @@ class OpenAIAdapter(BaseLLMAdapter):
     - Thinking Models（o1、deepseek-reasoner等）
     """
 
+    def __init__(self, api_key: str, base_url: str, timeout: int, model: str):
+        super().__init__(api_key, base_url, timeout, model)
+        self._default_headers = _opencode_go_headers(base_url)
+
     def create_client(self) -> Any:
         """ 创建openai客户端 """
         from openai import OpenAI
@@ -119,7 +138,8 @@ class OpenAIAdapter(BaseLLMAdapter):
         return OpenAI(
             api_key=self.api_key,
             base_url=self.base_url,
-            timeout=self.timeout
+            timeout=self.timeout,
+            default_headers=self._default_headers or None
         )
 
     def create_async_client(self) -> Any:
@@ -129,7 +149,8 @@ class OpenAIAdapter(BaseLLMAdapter):
         return AsyncOpenAI(
             api_key=self.api_key,
             base_url=self.base_url,
-            timeout=self.timeout
+            timeout=self.timeout,
+            default_headers=self._default_headers or None
         )
 
     def invoke(self, messages: List[Dict], **kwargs) -> LLMResponse:

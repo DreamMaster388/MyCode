@@ -22,41 +22,16 @@ from agents.core.mode import AgentMode, ModeGuard
 from agents.fs import SandboxMode, build_policy
 from agents.tools.registry import ToolRegistry
 
-from .container_tools import build_container_tools
+from .ablation_config import ALLOWED_TOOLS, AblationConfig
+from .ablation_prompt import build_system_prompt
+from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import CONTAINER_WORKDIR, DockerSandbox
 from .swebench_io import eval_activation_prefix, image_for
 from .usage_summary import empty_context_usage
 
 DEFAULT_MODEL_NAME = os.environ.get("LLM_MODEL_ID", "codeagent")
 
-SYSTEM_PROMPT = (
-    "You are an autonomous coding agent fixing a real issue in a software repository. "
-    "The repository is checked out at /testbed and its dependencies are already installed in a conda environment. "
-    "Investigate the code with Read/Grep/Glob, then modify it with Edit/Write. "
-    "Run the relevant tests with Bash to verify your fix and iterate until they pass. "
-    "Make the minimal change that resolves the issue and do not break existing behavior. "
-    "When finished, briefly state what you changed.\n\n"
-    "Context recall: to keep the context small, long tool outputs are middle-truncated and replaced "
-    "by a marker such as `已裁剪，详情参见记忆2中偏移1500，长度5000`. The complete original output "
-    "is still stored in history. When a truncation marker hides information you need, call the "
-    "`Recall` tool with `id=<i>` to read the whole message, or with `id=<i>, offset=<X>, length=<Y>` "
-    "to read the omitted slice.\n\n"
-    "Environment constraints (strictly follow them):\n"
-    "1. This container has NO network access. Any command that needs the network will fail.\n"
-    "2. Do NOT install, upgrade, or compile dependencies (e.g. no pip/conda/apt installs, no building from source). "
-    "The environment is already prepared; work with what is installed.\n"
-    "3. Do NOT look for upstream fixes, patches, release notes, or issue discussions.\n"
-    "4. If a step would require network access or installing dependencies, simply skip that step. "
-    "Keep analyzing based on the repository code alone, apply the minimal fix, and make sure existing behavior is not broken.\n\n"
-    "Patch hygiene (strictly follow them):\n"
-    "5. Do NOT modify unit tests or any test file (e.g. tests/, test_*.py, conftest.py). "
-    "The grading harness resets test files, so edits there are discarded. Read and run them, but never add, edit, or delete them.\n"
-    "6. Do NOT modify documentation, docstrings, comments, README, CHANGES or other docs. "
-    "Only change the code that is required for the fix.\n"
-    "7. Before finishing, delete every binary file, build artifact, cache, downloaded archive and temporary/scratch file you created "
-    "(e.g. __pycache__, *.pyc, build/, dist/, *.egg-info, downloads/, tmp/). "
-    "The final diff must contain code changes only."
-)
+SYSTEM_PROMPT = build_system_prompt(ALLOWED_TOOLS, recall_enabled=True)
 
 _TEST_CMD_RE = re.compile(r"\b(pytest|unittest|tox|nose|py\.test)\b|manage\.py\s+test")
 
@@ -114,30 +89,65 @@ class InstrumentedCodeAgent(CodeAgent):
         return result
 
 
-def build_agent(sandbox: DockerSandbox, max_steps: int = 50) -> InstrumentedCodeAgent:
+def _context_flags(ablation: Optional[AblationConfig]) -> Dict[str, bool]:
+    if ablation is None:
+        return {"truncation": True, "summary": False, "recall": True}
+    return {
+        "truncation": ablation.context.truncation,
+        "summary": ablation.context.summary,
+        "recall": ablation.context.recall,
+    }
+
+
+def _tool_names(ablation: Optional[AblationConfig]) -> List[str]:
+    return list(ablation.tools) if ablation is not None else list(CONTAINER_TOOL_NAMES)
+
+
+def build_agent(
+    sandbox: DockerSandbox,
+    max_steps: int = 50,
+    ablation: Optional[AblationConfig] = None,
+) -> InstrumentedCodeAgent:
     llm = HelloAgentsLLM()
     registry = ToolRegistry()
     policy = build_policy(SandboxMode.WORKSPACE_WRITE, CONTAINER_WORKDIR)
     guard = ModeGuard(AgentMode.BUILD, project_root=CONTAINER_WORKDIR, policy=policy)
-    for tool in build_container_tools(sandbox):
+    tools = ablation.tools if ablation is not None else CONTAINER_TOOL_NAMES
+    for tool in build_container_tools(sandbox, tools):
         registry.register_tool(tool)
 
-    config = Config(
+    common = dict(
         trace_enabled=False,
         skills_enabled=False,
         session_enabled=False,
         subagent_enabled=False,
         todowrite_enabled=False,
         devlog_enabled=False,
-        context_truncation_enabled=True,
-        context_recall_enabled=True,
     )
+    if ablation is None:
+        config = Config(
+            **common,
+            context_truncation_enabled=True,
+            context_recall_enabled=True,
+        )
+        system_prompt = SYSTEM_PROMPT
+    else:
+        config = Config(
+            **common,
+            context_truncation_enabled=ablation.context.truncation,
+            context_summary_enabled=ablation.context.summary,
+            context_recall_enabled=ablation.context.recall,
+        )
+        system_prompt = build_system_prompt(
+            ablation.tools, recall_enabled=ablation.context.recall
+        )
+
     return InstrumentedCodeAgent(
         name="EvalCodingAgent",
         llm=llm,
         tool_registry=registry,
         mode_guard=guard,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         config=config,
         max_steps=max_steps,
         max_run_tokens=0,
@@ -180,16 +190,20 @@ def run_instance(
     keep_container: bool = False,
     network: str = "none",
     path_guard: bool = True,
+    ablation: Optional[AblationConfig] = None,
 ) -> Dict[str, Any]:
     """在实例容器内运行 Agent，返回补丁与诊断。"""
     inst_id = instance["instance_id"]
     image = image_for(instance)
+    effective_path_guard = (
+        ablation.security.path_guard if ablation is not None else path_guard
+    )
     sandbox = DockerSandbox(
         image=image,
         instance_id=inst_id,
         activation=eval_activation_prefix(instance),
         network=network,
-        path_guard=path_guard,
+        path_guard=effective_path_guard,
     )
 
     base: Dict[str, Any] = {
@@ -211,7 +225,13 @@ def run_instance(
         "final_text": "",
         "error": "",
         "context_usage": empty_context_usage(),
-        "diagnostics": {"path_guard": path_guard, "cache_hit_available": False},
+        "diagnostics": {
+            "path_guard": effective_path_guard,
+            "cache_hit_available": False,
+            "context_flags": _context_flags(ablation),
+            "tools": _tool_names(ablation),
+            "path_guard_denials": 0,
+        },
     }
 
     try:
@@ -227,7 +247,10 @@ def run_instance(
 
         t0 = time.time()
         try:
-            agent = build_agent(sandbox, max_steps=max_steps)
+            if ablation is None:
+                agent = build_agent(sandbox, max_steps=max_steps)
+            else:
+                agent = build_agent(sandbox, max_steps=max_steps, ablation=ablation)
             final_text = agent.run(instance["problem_statement"])
             patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(instance))
             patch = patch_res.out if patch_res.ok else ""
@@ -237,7 +260,12 @@ def run_instance(
             meta = agent._session_metadata
             diag = dict(agent.diagnostics)
             diag["edited_files"] = sorted(diag["edited_files"])
-            diag["path_guard"] = path_guard
+            diag["path_guard"] = effective_path_guard
+            diag["context_flags"] = _context_flags(ablation)
+            diag["tools"] = _tool_names(ablation)
+            diag["path_guard_denials"] = int(
+                getattr(sandbox, "path_guard_denials", 0) or 0
+            )
             diag["cache_hit_available"] = bool(meta.get("cache_hit_available", False))
             input_tokens = int(meta.get("input_tokens", 0) or 0)
             output_tokens = int(meta.get("output_tokens", 0) or 0)
@@ -266,4 +294,7 @@ def run_instance(
                 sandbox.stop()
     except Exception as exc:  # noqa: BLE001 - 评测需吞掉单实例异常继续
         base["error"] = f"{type(exc).__name__}: {exc}"
+        base["diagnostics"]["path_guard_denials"] = int(
+            getattr(sandbox, "path_guard_denials", 0) or 0
+        )
     return base

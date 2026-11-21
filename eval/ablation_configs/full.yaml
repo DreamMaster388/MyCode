@@ -1,0 +1,22 @@
+# 基线：上下文三开 + 六工具 + path guard 开。
+experiment: ablation-30
+arm: full
+dataset: SWE-bench/SWE-bench_Lite
+split: test
+limit: 30
+
+run:
+  max_steps: 50
+  workers: 3
+  network: none
+  pull_timeout: 7200
+
+context:
+  truncation: true
+  summary: true
+  recall: true
+
+tools: [Read, Write, Edit, Bash, Grep, Glob]
+
+security:
+  path_guard: true

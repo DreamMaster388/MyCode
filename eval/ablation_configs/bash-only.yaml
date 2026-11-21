@@ -1,0 +1,22 @@
+# 工具消融：仅 Bash；上下文与安全保持 full。
+experiment: ablation-30
+arm: bash-only
+dataset: SWE-bench/SWE-bench_Lite
+split: test
+limit: 30
+
+run:
+  max_steps: 50
+  workers: 3
+  network: none
+  pull_timeout: 7200
+
+context:
+  truncation: true
+  summary: true
+  recall: true
+
+tools: [Bash]
+
+security:
+  path_guard: true

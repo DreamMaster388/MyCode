@@ -6,12 +6,13 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.errors import ToolErrorCode
 from agents.tools.response import ToolResponse
 
+from .ablation_config import ALLOWED_TOOLS
 from .container_path_guard import DENIAL_MARKER, DENY_EXIT
 from .docker_sandbox import DockerSandbox
 
@@ -222,12 +223,29 @@ class ContainerGlobTool(_ContainerTool):
         return ToolResponse.error(code=ToolErrorCode.EXECUTION_ERROR, message=(res.err or res.out).strip())
 
 
-def build_container_tools(sandbox: DockerSandbox) -> list[Tool]:
-    return [
-        ContainerReadTool(sandbox),
-        ContainerWriteTool(sandbox),
-        ContainerEditTool(sandbox),
-        ContainerBashTool(sandbox),
-        ContainerGrepTool(sandbox),
-        ContainerGlobTool(sandbox),
-    ]
+CONTAINER_TOOL_NAMES = ALLOWED_TOOLS
+
+_TOOL_FACTORIES = {
+    "Read": ContainerReadTool,
+    "Write": ContainerWriteTool,
+    "Edit": ContainerEditTool,
+    "Bash": ContainerBashTool,
+    "Grep": ContainerGrepTool,
+    "Glob": ContainerGlobTool,
+}
+
+
+def build_container_tools(
+    sandbox: DockerSandbox,
+    tools: Optional[Sequence[str]] = None,
+) -> list[Tool]:
+    """按给定子集构造容器工具；缺省为全部六件。"""
+    names = tuple(tools) if tools is not None else CONTAINER_TOOL_NAMES
+    if not names:
+        raise ValueError("tools must not be empty")
+    if len(set(names)) != len(names):
+        raise ValueError(f"duplicate tools: {names}")
+    unknown = set(names) - set(CONTAINER_TOOL_NAMES)
+    if unknown:
+        raise ValueError(f"unknown container tools: {sorted(unknown)}")
+    return [_TOOL_FACTORIES[name](sandbox) for name in names]
