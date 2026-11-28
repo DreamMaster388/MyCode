@@ -1,9 +1,9 @@
 # 安全消融：path guard 关；上下文与工具保持 full。
-experiment: ablation-30
+experiment: ablation-300
 arm: guard-off
 dataset: SWE-bench/SWE-bench_Lite
 split: test
-limit: 30
+limit: 300
 
 run:
   max_steps: 50

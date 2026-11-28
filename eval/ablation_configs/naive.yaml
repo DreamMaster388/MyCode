@@ -1,9 +1,9 @@
 # 上下文消融：三关；工具与安全保持 full。
-experiment: ablation-30
+experiment: ablation-300
 arm: naive
 dataset: SWE-bench/SWE-bench_Lite
 split: test
-limit: 30
+limit: 300
 
 run:
   max_steps: 50
