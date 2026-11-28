@@ -35,6 +35,7 @@ logs/
 
 # ── Eval harness artifacts ──
 eval/results/
+eval/ablations/
 repo.bundle
 
 temp.py

@@ -1,0 +1,23 @@
+# 组合消融：仅 Bash + 上下文三关。
+# 用来补齐 2x2：{6 工具, 仅 Bash} x {上下文开, 上下文关}。
+experiment: ablation-300
+arm: bash-only-naive
+dataset: SWE-bench/SWE-bench_Lite
+split: test
+limit: 300
+
+run:
+  max_steps: 50
+  workers: 3
+  network: none
+  pull_timeout: 7200
+
+context:
+  truncation: false
+  summary: false
+  recall: false
+
+tools: [Bash]
+
+security:
+  path_guard: true

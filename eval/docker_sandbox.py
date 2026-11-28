@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from .build_patch import PATCH_MAX_BYTES, PATCH_MAX_FILE_BYTES, module_source
-from .container_path_guard import module_source as guard_source
+from .container_path_guard import DENY_EXIT, module_source as guard_source
 
 CONTAINER_WORKDIR = "/testbed"
 DEFAULT_PY = "/opt/miniconda3/bin/python"
@@ -154,6 +154,7 @@ class DockerSandbox:
         safe = instance_id.replace("/", "_")
         self.name = name or f"agent-eval-{safe}-{uuid.uuid4().hex[:8]}"
         self._started = False
+        self.path_guard_denials = 0
 
     # ---------------- 底层 ----------------
     def _run(self, args: Sequence[str], input: Optional[str] = None, timeout: Optional[int] = None) -> ExecResult:
@@ -252,19 +253,29 @@ class DockerSandbox:
         calls = "\n".join(checks)
         return f"{guard_source()}\n{calls}\n{body}"
 
+    def _note_guard_result(self, res: ExecResult) -> ExecResult:
+        """按被路径守卫拒绝的工具调用计数（一次工具调用只计一次）。"""
+        if self.path_guard and res.rc == DENY_EXIT:
+            self.path_guard_denials += 1
+        return res
+
     def read_text(self, path: str, offset: int = 0, limit: int = 2000, timeout: int = 120) -> ExecResult:
         script = self._guarded_script(
             _READ_SCRIPT,
             [f'enforce(sys.argv[1], "read", {self.workdir!r})'],
         )
-        return self.exec([self.python_bin, "-c", script, path, str(offset), str(limit)], timeout=timeout)
+        return self._note_guard_result(
+            self.exec([self.python_bin, "-c", script, path, str(offset), str(limit)], timeout=timeout)
+        )
 
     def write_text(self, path: str, content: str, timeout: int = 120) -> ExecResult:
         script = self._guarded_script(
             _WRITE_SCRIPT,
             [f'enforce(sys.argv[1], "write", {self.workdir!r})'],
         )
-        return self.exec([self.python_bin, "-c", script, path], input=content, timeout=timeout)
+        return self._note_guard_result(
+            self.exec([self.python_bin, "-c", script, path], input=content, timeout=timeout)
+        )
 
     def edit_text(self, path: str, old: str, new: str, timeout: int = 120) -> ExecResult:
         import json
@@ -274,7 +285,9 @@ class DockerSandbox:
             [f'enforce(sys.argv[1], "write", {self.workdir!r})'],
         )
         payload = json.dumps({"old": old, "new": new})
-        return self.exec([self.python_bin, "-c", script, path], input=payload, timeout=timeout)
+        return self._note_guard_result(
+            self.exec([self.python_bin, "-c", script, path], input=payload, timeout=timeout)
+        )
 
     def glob_files(self, pattern: str, path: str = ".", timeout: int = 120) -> ExecResult:
         script = self._guarded_script(
@@ -284,7 +297,9 @@ class DockerSandbox:
                 f'enforce(os.path.join(sys.argv[2], sys.argv[1]), "read", {self.workdir!r})',
             ],
         )
-        return self.exec([self.python_bin, "-c", script, pattern, path], timeout=timeout)
+        return self._note_guard_result(
+            self.exec([self.python_bin, "-c", script, pattern, path], timeout=timeout)
+        )
 
     def grep(self, pattern: str, path: str = ".", glob_pat: Optional[str] = None, timeout: int = 180) -> ExecResult:
         p = shlex.quote(pattern)
@@ -300,7 +315,7 @@ class DockerSandbox:
             guard_code = f"{guard_source()}\nraise SystemExit(main({guard_args!r}))\n"
             guard_cmd = f"{shlex.quote(self.python_bin)} -c {shlex.quote(guard_code)}"
             cmd = f"{guard_cmd} && ({cmd})"
-        return self.bash(cmd, timeout=timeout)
+        return self._note_guard_result(self.bash(cmd, timeout=timeout))
 
     # ---------------- 补丁提取 ----------------
     def model_patch(
