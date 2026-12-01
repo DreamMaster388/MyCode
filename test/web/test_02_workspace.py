@@ -1,0 +1,179 @@
+"""02 工作区：目录选择、切换与重置（HTTP 契约 seam）。"""
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agents.web.app import create_app
+from agents.web.session import BindConfig, WebSession
+
+
+class FakeAgent:
+    """替代真实 agent：记录构造时的根与 finalize 次数。"""
+
+    def __init__(self, workspace, approval_handler):
+        self.workspace = workspace
+        self.approval_handler = approval_handler
+        self.finalize_calls = 0
+
+    def finalize_trace(self):
+        self.finalize_calls += 1
+
+    @property
+    def mode_guard(self):
+        from agents.core.mode import ModeGuard
+
+        return ModeGuard()
+
+
+class Builder:
+    def __init__(self):
+        self.built = []
+
+    def __call__(self, workspace, approval_handler):
+        agent = FakeAgent(workspace, approval_handler)
+        self.built.append(agent)
+        return agent
+
+
+@pytest.fixture
+def root(tmp_path):
+    base = tmp_path / "startup"
+    base.mkdir()
+    (base / "sub1").mkdir()
+    (base / "sub2").mkdir()
+    (base / ".hidden").mkdir()
+    (base / "file.txt").write_text("x", encoding="utf-8")
+    (base / ".git").mkdir()
+    (base / "__pycache__").mkdir()
+    (base / "node_modules").mkdir()
+    os.symlink(base / "sub2", base / "link-to-sub2")
+    return base
+
+
+@pytest.fixture
+def builder():
+    return Builder()
+
+
+@pytest.fixture
+def session(root, builder):
+    return WebSession(root, BindConfig(), agent_builder=builder)
+
+
+def make_client(session):
+    return TestClient(create_app(session))
+
+
+def test_tree_only_lists_subdirectories_under_startup(session):
+    tree = make_client(session).get("/api/tree").json()
+    names = [child["name"] for child in tree["children"]]
+    assert "sub1" in names and "sub2" in names
+    assert "file.txt" not in names
+    assert ".git" not in names
+    assert "__pycache__" not in names
+    assert "node_modules" not in names
+    assert "link-to-sub2" not in names
+    assert tree["path"] == str(session.startup_dir)
+
+
+def test_hidden_directories_are_listed_and_marked(session):
+    tree = make_client(session).get("/api/tree").json()
+    hidden = {child["name"]: child for child in tree["children"]}["  .hidden".strip()]
+    assert hidden["hidden"] is True
+
+
+def test_depth_limit_marks_truncated(tmp_path):
+    base = tmp_path / "deep"
+    current = base
+    for name in ["a", "b", "c", "d", "e", "f", "g"]:
+        current = current / name
+    current.mkdir(parents=True)
+    session = WebSession(base, BindConfig(), agent_builder=Builder())
+    tree = make_client(session).get("/api/tree").json()
+
+    node = tree["children"][0]
+    for _ in range(5):
+        node = node["children"][0]
+    assert node["name"] == "f"
+    assert node["truncated"] is True
+    assert node["children"] == []
+
+
+def test_select_subdirectory_switches_and_keeps_label(session, builder):
+    client = make_client(session)
+    resp = client.post("/api/workspaces", json={"path": str(session.startup_dir / "sub1")})
+    assert resp.status_code == 200
+    state = resp.json()
+    assert state["current"] == "sub1"
+    assert state["workspaces"] == ["sub1"]
+    assert builder.built[-1].workspace.name == "sub1"
+
+
+def test_relative_path_is_resolved_against_startup_dir(session):
+    client = make_client(session)
+    resp = client.post("/api/workspaces", json={"path": "sub2"})
+    assert resp.status_code == 200
+    assert resp.json()["current"] == "sub2"
+
+
+@pytest.mark.parametrize("target", ["self", "outside", "file", "missing"])
+def test_invalid_workspace_paths_are_rejected(root, session, tmp_path, target):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    payload = {
+        "self": str(root),
+        "outside": str(outside),
+        "file": str(root / "file.txt"),
+        "missing": str(root / "nope"),
+    }[target]
+    resp = make_client(session).post("/api/workspaces", json={"path": payload})
+    assert resp.status_code == 400
+    assert resp.json()["detail"]
+    assert session.workspaces == []
+
+
+def test_switching_clears_output_and_finalizes_previous_agent(session, builder):
+    client = make_client(session)
+    client.post("/api/workspaces", json={"path": "sub1"})
+    session.buffer.append("旧工作区输出")
+    client.post("/api/workspaces", json={"path": "sub2"})
+
+    assert session.buffer.snapshot() == ""
+    assert builder.built[0].finalize_calls == 1
+    assert builder.built[-1].workspace.name == "sub2"
+
+
+def test_remove_current_returns_to_unselected(session, builder):
+    client = make_client(session)
+    client.post("/api/workspaces", json={"path": "sub1"})
+    session.buffer.append("有内容")
+    resp = client.delete("/api/workspaces", params={"path": "sub1"})
+    assert resp.status_code == 200
+    state = resp.json()
+    assert state["current"] is None
+    assert state["workspaces"] == []
+    assert session.buffer.snapshot() == ""
+    assert builder.built[0].finalize_calls == 1
+
+
+def test_remove_other_workspace_keeps_current(session):
+    client = make_client(session)
+    client.post("/api/workspaces", json={"path": "sub1"})
+    client.post("/api/workspaces", json={"path": "sub2"})
+    resp = client.delete("/api/workspaces", params={"path": "sub1"})
+    assert resp.status_code == 200
+    assert resp.json()["current"] == "sub2"
+    assert resp.json()["workspaces"] == ["sub2"]
+
+
+def test_remove_unknown_workspace_is_rejected(session):
+    resp = make_client(session).delete("/api/workspaces", params={"path": "sub1"})
+    assert resp.status_code == 400
+
+
+def test_workspace_list_is_memory_only(root, builder):
+    first = WebSession(root, BindConfig(), agent_builder=builder)
+    make_client(first).post("/api/workspaces", json={"path": "sub1"})
+    restarted = WebSession(root, BindConfig(), agent_builder=builder)
+    assert restarted.snapshot()["workspaces"] == []

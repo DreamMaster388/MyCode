@@ -4,6 +4,10 @@ openai>=2.36
 python-dotenv>=1.2
 PyYAML>=6.0
 
+# ── Web 界面（浏览器为唯一交互入口）──
+fastapi>=0.115
+uvicorn>=0.30
+
 # ── 测试 / 评测（可选，不安装不影响主程序）──
 # pytest>=9.0
 # datasets>=5.1
