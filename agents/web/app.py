@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .session import BusyError, WebSession, WorkspaceError
-from .tree import MAX_DEPTH, build_tree
+from .tree import TreeError, list_directories
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _INDEX = _STATIC_DIR / "index.html"
@@ -38,8 +38,8 @@ def create_app(session: WebSession) -> FastAPI:
         return session.snapshot()
 
     @app.get("/api/tree")
-    def tree() -> dict:
-        return build_tree(session.startup_dir, MAX_DEPTH)
+    def tree(path: str | None = None) -> dict:
+        return _translate(lambda: list_directories(path, session.startup_dir))
 
     @app.post("/api/workspaces")
     def add_workspace(payload: WorkspaceIn) -> dict:
@@ -69,7 +69,7 @@ def _translate(action):
     """把会话层的业务异常映射成 HTTP 状态码。"""
     try:
         return action()
-    except WorkspaceError as exc:
+    except (WorkspaceError, TreeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

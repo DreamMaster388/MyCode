@@ -174,13 +174,14 @@ function makeNode(node) {
 
   const caret = document.createElement('span');
   caret.className = 'caret';
-  caret.textContent = node.children.length ? '▸' : '·';
+  caret.textContent = '▸';
+  caret.title = '展开这一层';
 
   const nameBtn = document.createElement('button');
   nameBtn.className = 'node-name';
   nameBtn.type = 'button';
   nameBtn.textContent = node.name;
-  nameBtn.title = node.path;
+  nameBtn.title = `${node.path}（单击选中为工作区）`;
   nameBtn.onclick = () => selectWorkspace(node.path);
 
   if (node.hidden) {
@@ -189,34 +190,45 @@ function makeNode(node) {
     tag.textContent = '隐藏';
     nameBtn.append(tag);
   }
-  if (node.truncated) {
-    const tag = document.createElement('span');
-    tag.className = 'tag warn';
-    tag.textContent = '更深目录未列出';
-    nameBtn.append(tag);
-  }
 
   row.append(caret, nameBtn);
   wrap.append(row);
 
-  if (node.children.length) {
-    const kids = document.createElement('div');
-    kids.className = 'kids';
-    kids.hidden = true;
-    node.children.forEach((child) => kids.append(makeNode(child)));
-    caret.onclick = () => {
-      kids.hidden = !kids.hidden;
-      caret.textContent = kids.hidden ? '▸' : '▾';
-    };
-    wrap.append(kids);
-  }
+  const kids = document.createElement('div');
+  kids.className = 'kids';
+  kids.hidden = true;
+  wrap.append(kids);
+
+  let loaded = false;
+  caret.onclick = async () => {
+    if (!loaded) {
+      kids.textContent = '加载中…';
+      kids.hidden = false;
+      try {
+        const data = await api(`/api/tree?path=${encodeURIComponent(node.path)}`);
+        kids.innerHTML = '';
+        if (!data.children.length) {
+          kids.textContent = '（无子目录）';
+        } else {
+          data.children.forEach((child) => kids.append(makeNode(child)));
+        }
+        loaded = true;
+      } catch (err) {
+        kids.textContent = `加载失败：${err.message}`;
+        return;
+      }
+    }
+    kids.hidden = !kids.hidden;
+    caret.textContent = kids.hidden ? '▸' : '▾';
+  };
+
   return wrap;
 }
 
 async function openModal() {
   try {
     const tree = await api('/api/tree');
-    treeRootEl.textContent = `根：${tree.path}（只能选它下面的子目录）`;
+    treeRootEl.textContent = `根：${tree.path}（只能选它下面的子目录；单击目录即选中，点 ▸ 展开下一层）`;
     treeEl.innerHTML = '';
     if (!tree.children.length) {
       treeEl.textContent = '启动目录下没有可选子目录。';

@@ -40,7 +40,7 @@ class Builder:
 def root(tmp_path):
     base = tmp_path / "startup"
     base.mkdir()
-    (base / "sub1").mkdir()
+    (base / "sub1" / "inner").mkdir(parents=True)
     (base / "sub2").mkdir()
     (base / ".hidden").mkdir()
     (base / "file.txt").write_text("x", encoding="utf-8")
@@ -65,7 +65,7 @@ def make_client(session):
     return TestClient(create_app(session))
 
 
-def test_tree_only_lists_subdirectories_under_startup(session):
+def test_tree_lists_only_immediate_subdirectories(session):
     tree = make_client(session).get("/api/tree").json()
     names = [child["name"] for child in tree["children"]]
     assert "sub1" in names and "sub2" in names
@@ -77,27 +77,37 @@ def test_tree_only_lists_subdirectories_under_startup(session):
     assert tree["path"] == str(session.startup_dir)
 
 
+def test_tree_does_not_recurse_on_open(session):
+    tree = make_client(session).get("/api/tree").json()
+    sub1 = {child["name"]: child for child in tree["children"]}["sub1"]
+    assert "children" not in sub1
+
+
+def test_expanding_a_subdirectory_lists_its_own_level(session):
+    client = make_client(session)
+    sub1 = session.startup_dir / "sub1"
+    level = client.get("/api/tree", params={"path": str(sub1)}).json()
+    assert level["path"] == str(sub1)
+    assert [child["name"] for child in level["children"]] == ["inner"]
+
+
 def test_hidden_directories_are_listed_and_marked(session):
     tree = make_client(session).get("/api/tree").json()
     hidden = {child["name"]: child for child in tree["children"]}["  .hidden".strip()]
     assert hidden["hidden"] is True
 
 
-def test_depth_limit_marks_truncated(tmp_path):
-    base = tmp_path / "deep"
-    current = base
-    for name in ["a", "b", "c", "d", "e", "f", "g"]:
-        current = current / name
-    current.mkdir(parents=True)
-    session = WebSession(base, BindConfig(), agent_builder=Builder())
-    tree = make_client(session).get("/api/tree").json()
-
-    node = tree["children"][0]
-    for _ in range(5):
-        node = node["children"][0]
-    assert node["name"] == "f"
-    assert node["truncated"] is True
-    assert node["children"] == []
+@pytest.mark.parametrize("target", ["outside", "file", "missing"])
+def test_tree_rejects_paths_outside_or_not_directories(root, session, tmp_path, target):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    payload = {
+        "outside": str(outside),
+        "file": str(root / "file.txt"),
+        "missing": str(root / "nope"),
+    }[target]
+    resp = make_client(session).get("/api/tree", params={"path": payload})
+    assert resp.status_code == 400
 
 
 def test_select_subdirectory_switches_and_keeps_label(session, builder):
