@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyCode</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #222; }
+  aside { width: 280px; flex: 0 0 280px; border-right: 1px solid #e2e2e2; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #fbfbfb; }
+  aside h1 { font-size: 15px; margin: 0; }
+  #ws-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .ws-row { display: flex; align-items: center; border: 1px solid #e2e2e2; border-radius: 6px; background: #fff; overflow: hidden; }
+  .ws-row.active { border-color: #2f6fd0; background: #eef4ff; }
+  .ws-name { flex: 1; text-align: left; border: 0; background: transparent; padding: 8px 10px; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-del { border: 0; background: transparent; color: #999; cursor: pointer; padding: 8px 10px; font-size: 16px; }
+  .ws-del:hover { color: #c0392b; }
+  .ws-del:disabled { color: #ccc; cursor: not-allowed; }
+  #ws-add { padding: 9px; border: 1px dashed #bbb; border-radius: 6px; background: #fff; font: inherit; cursor: pointer; }
+  #ws-add:disabled { color: #aaa; cursor: not-allowed; }
+  .hint { color: #777; font-size: 12px; margin: 0; line-height: 1.5; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #output { flex: 1; overflow: auto; margin: 0; padding: 14px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.55; background: #fdfdfd; }
+  #composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e2e2e2; }
+  #input { flex: 1; height: 70px; resize: none; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+  #input:disabled { background: #f3f3f3; }
+  #send { padding: 0 18px; border: 1px solid #2f6fd0; border-radius: 6px; background: #2f6fd0; color: #fff; font: inherit; cursor: pointer; }
+  #send:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
+  #modal[hidden] { display: none; }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+  .modal { width: min(620px, 92vw); max-height: 78vh; background: #fff; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid #eee; }
+  .modal-head h2 { font-size: 15px; margin: 0; }
+  .modal-head button { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 4px 12px; font: inherit; cursor: pointer; }
+  #tree-root { padding: 8px 14px; border-bottom: 1px solid #f2f2f2; }
+  #tree { overflow: auto; padding: 8px 14px 16px; font-size: 13px; }
+  .node-row { display: flex; align-items: center; gap: 4px; }
+  .caret { width: 16px; color: #888; cursor: pointer; user-select: none; }
+  .node-name { border: 0; background: transparent; font: inherit; padding: 3px 4px; border-radius: 4px; cursor: pointer; text-align: left; }
+  .node-name:hover { background: #eef4ff; }
+  .kids { margin-left: 16px; border-left: 1px dotted #ddd; padding-left: 4px; }
+  .tag { margin-left: 6px; font-size: 11px; color: #888; border: 1px solid #ddd; border-radius: 10px; padding: 0 6px; }
+  .tag.warn { color: #a06000; border-color: #e8d4a8; }
+</style>
+</head>
+<body>
+  <aside>
+    <h1>工作区</h1>
+    <div id="ws-list"></div>
+    <button id="ws-add">+ 新增工作区</button>
+    <p class="hint" id="status">先选择工作区，才能开始对话。</p>
+  </aside>
+
+  <main>
+    <pre id="output"></pre>
+    <form id="composer">
+      <textarea id="input" placeholder="选择工作区后即可输入…" disabled></textarea>
+      <button id="send" type="submit" disabled>发送</button>
+    </form>
+  </main>
+
+  <div id="modal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2>选择工作区</h2>
+        <button id="modal-close" type="button">取消</button>
+      </div>
+      <p class="hint" id="tree-root"></p>
+      <div id="tree"></div>
+    </div>
+  </div>
+
+<script>
+const outputEl = document.getElementById('output');
+const inputEl = document.getElementById('input');
+const sendEl = document.getElementById('send');
+const listEl = document.getElementById('ws-list');
+const addEl = document.getElementById('ws-add');
+const statusEl = document.getElementById('status');
+const modal = document.getElementById('modal');
+const treeEl = document.getElementById('tree');
+const treeRootEl = document.getElementById('tree-root');
+
+function setStatus(text) { statusEl.textContent = text; }
+
+function scrollBottom() { outputEl.scrollTop = outputEl.scrollHeight; }
+
+function errorLine(message) {
+  outputEl.textContent += `\n[请求失败] ${message}\n`;
+  scrollBottom();
+}
+
+async function api(path, options = {}) {
+  const resp = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!resp.ok) {
+    let detail = resp.statusText;
+    try {
+      const data = await resp.json();
+      if (data.detail) detail = data.detail;
+    } catch (e) { /* 非 JSON 响应 */ }
+    throw new Error(detail);
+  }
+  return resp.json();
+}
+
+function renderState(state) {
+  listEl.innerHTML = '';
+  state.workspace_paths.forEach((path, index) => {
+    const row = document.createElement('div');
+    row.className = 'ws-row' + (path === state.current_path ? ' active' : '');
+
+    const nameBtn = document.createElement('button');
+    nameBtn.className = 'ws-name';
+    nameBtn.textContent = state.workspaces[index];
+    nameBtn.title = path;
+    nameBtn.disabled = state.running;
+    nameBtn.onclick = () => selectWorkspace(path);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'ws-del';
+    delBtn.textContent = '×';
+    delBtn.title = '移除工作区';
+    delBtn.disabled = state.running;
+    delBtn.onclick = () => removeWorkspace(path);
+
+    row.append(nameBtn, delBtn);
+    listEl.append(row);
+  });
+
+  const usable = Boolean(state.current) && !state.running;
+  inputEl.disabled = !usable;
+  sendEl.disabled = !usable;
+  addEl.disabled = state.running;
+  if (state.running) {
+    setStatus('正在运行，请等待本轮结束…');
+    inputEl.placeholder = '运行中…';
+  } else if (!state.current) {
+    setStatus('先选择工作区，才能开始对话。');
+    inputEl.placeholder = '选择工作区后即可输入…';
+  } else {
+    setStatus(`当前工作区：${state.current}`);
+    inputEl.placeholder = '输入消息，Enter 发送，Shift+Enter 换行；支持 /mode、/allow';
+  }
+}
+
+async function selectWorkspace(path) {
+  try {
+    const state = await api('/api/workspaces', { method: 'POST', body: JSON.stringify({ path }) });
+    renderState(state);
+    closeModal();
+  } catch (err) {
+    closeModal();
+    errorLine(err.message);
+  }
+}
+
+async function removeWorkspace(path) {
+  try {
+    const state = await api(`/api/workspaces?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+    renderState(state);
+  } catch (err) {
+    errorLine(err.message);
+  }
+}
+
+function makeNode(node) {
+  const wrap = document.createElement('div');
+  const row = document.createElement('div');
+  row.className = 'node-row';
+
+  const caret = document.createElement('span');
+  caret.className = 'caret';
+  caret.textContent = '▸';
+  caret.title = '展开这一层';
+
+  const nameBtn = document.createElement('button');
+  nameBtn.className = 'node-name';
+  nameBtn.type = 'button';
+  nameBtn.textContent = node.name;
+  nameBtn.title = `${node.path}（单击选中为工作区）`;
+  nameBtn.onclick = () => selectWorkspace(node.path);
+
+  if (node.hidden) {
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = '隐藏';
+    nameBtn.append(tag);
+  }
+
+  row.append(caret, nameBtn);
+  wrap.append(row);
+
+  const kids = document.createElement('div');
+  kids.className = 'kids';
+  kids.hidden = true;
+  wrap.append(kids);
+
+  let loaded = false;
+  caret.onclick = async () => {
+    if (!loaded) {
+      kids.textContent = '加载中…';
+      kids.hidden = false;
+      try {
+        const data = await api(`/api/tree?path=${encodeURIComponent(node.path)}`);
+        kids.innerHTML = '';
+        if (!data.children.length) {
+          kids.textContent = '（无子目录）';
+        } else {
+          data.children.forEach((child) => kids.append(makeNode(child)));
+        }
+        loaded = true;
+      } catch (err) {
+        kids.textContent = `加载失败：${err.message}`;
+        return;
+      }
+    }
+    kids.hidden = !kids.hidden;
+    caret.textContent = kids.hidden ? '▸' : '▾';
+  };
+
+  return wrap;
+}
+
+async function openModal() {
+  try {
+    const tree = await api('/api/tree');
+    treeRootEl.textContent = `根：${tree.path}（只能选它下面的子目录；单击目录即选中，点 ▸ 展开下一层）`;
+    treeEl.innerHTML = '';
+    if (!tree.children.length) {
+      treeEl.textContent = '启动目录下没有可选子目录。';
+    }
+    tree.children.forEach((child) => treeEl.append(makeNode(child)));
+    modal.hidden = false;
+  } catch (err) {
+    errorLine(err.message);
+  }
+}
+
+function closeModal() { modal.hidden = true; }
+
+async function send() {
+  const text = inputEl.value.trim();
+  if (!text) return;
+  inputEl.value = '';
+  try {
+    await api('/api/chat', { method: 'POST', body: JSON.stringify({ text }) });
+  } catch (err) {
+    errorLine(err.message);
+  }
+  scrollBottom();
+}
+
+document.getElementById('composer').addEventListener('submit', (event) => {
+  event.preventDefault();
+  send();
+});
+inputEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    send();
+  }
+});
+addEl.onclick = openModal;
+document.getElementById('modal-close').onclick = closeModal;
+modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(); });
+
+const stream = new EventSource('/api/stream');
+stream.addEventListener('snapshot', (event) => {
+  const data = JSON.parse(event.data);
+  outputEl.textContent = data.buffer;
+  renderState(data.state);
+  scrollBottom();
+});
+stream.addEventListener('text', (event) => {
+  outputEl.textContent += JSON.parse(event.data).text;
+  scrollBottom();
+});
+stream.addEventListener('state', (event) => renderState(JSON.parse(event.data).state));
+
+api('/api/state').then(renderState).catch((err) => errorLine(err.message));
+</script>
+</body>
+</html>
