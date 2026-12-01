@@ -281,3 +281,66 @@ def test_empty_message_is_rejected(workspace_root):
     client.post("/api/workspaces", json={"path": "proj"})
     resp = client.post("/api/chat", json={"text": "   "})
     assert resp.status_code == 400
+
+
+class ExplodingAgent:
+    def finalize_trace(self):
+        pass
+
+    @property
+    def mode_guard(self):
+        from agents.core.mode import ModeGuard
+
+        return ModeGuard()
+
+    def stream_run(self, text):
+        raise RuntimeError("boom")
+        yield  # pragma: no cover
+
+
+def test_run_exception_is_reported_to_browser_not_terminal(workspace_root):
+    import io
+    import sys
+
+    session = WebSession(workspace_root, BindConfig(),
+                         agent_builder=lambda ws, handler: ExplodingAgent())
+    client = TestClient(create_app(session))
+    client.post("/api/workspaces", json={"path": "proj"})
+
+    terminal = io.StringIO()
+    original = sys.stdout
+    sys.stdout = terminal
+    try:
+        assert client.post("/api/chat", json={"text": "跑一下"}).status_code == 202
+        wait_idle(client)
+    finally:
+        sys.stdout = original
+
+    assert "[错误] boom" in session.output_text()
+    assert "boom" not in terminal.getvalue()
+
+
+def test_stream_snapshot_cursor_has_no_gap(workspace_root):
+    """快照与游标来自同一临界区：快照之后追加的块必须以 text 帧补发。"""
+    import asyncio
+
+    from agents.web.app import _event_stream
+
+    session = WebSession(workspace_root, BindConfig(), agent_builder=lambda ws, h: None)
+    session.buffer.append("A")
+
+    async def drive():
+        gen = _event_stream(session)
+        first = await gen.__anext__()
+        session.buffer.append("B")
+        frames = []
+        try:
+            frames.append(await asyncio.wait_for(gen.__anext__(), timeout=1))
+        except asyncio.TimeoutError:
+            pass
+        await gen.aclose()
+        return first, frames
+
+    first, frames = asyncio.run(drive())
+    assert "\"buffer\": \"A\"" in first
+    assert any("B" in frame for frame in frames), "快照后追加的块没有被补发"

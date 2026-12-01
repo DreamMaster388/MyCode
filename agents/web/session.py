@@ -6,14 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-import sys
-
 from ..cli.builtin import AllowCommand, ModeCommand
 from ..cli.registry import CommandRegistry
 from ..core.approval import ApprovalHandler
 from ..core.streaming import StreamEventType
 from .approval import WebApprovalHandler
-from .capture import OutputBuffer, capture_output
+from .capture import OutputBuffer, capture_output, suppress_output
 from .config import DEFAULT_PORT, HOST
 
 
@@ -23,6 +21,10 @@ class WorkspaceError(ValueError):
 
 class BusyError(RuntimeError):
     """有 run 正在执行，当前操作不允许。"""
+
+
+class AgentBuildError(RuntimeError):
+    """在该工作区构造 agent 失败（配置缺失、模型不可用等）。"""
 
 
 @dataclass(frozen=True)
@@ -97,13 +99,21 @@ class WebSession:
 
     # ---------------- 工作区管理 ----------------
     def add_workspace(self, path: str) -> dict:
-        """校验并加入工作区；已存在则直接切换过去。"""
+        """校验并加入工作区；已存在则直接切换过去。
+
+        agent 先构造、成功后才改状态：构造失败时列表、当前工作区与旧 agent 全部保持原样。
+        """
         with self._lock:
             self._ensure_idle()
             target = self._validate_workspace(path)
+            agent = self._build_agent(target)
+            self._finalize_agent()
             if target not in self.workspaces:
                 self.workspaces.append(target)
-            self._activate(target)
+            self.current = target
+            self._agent = agent
+            self.buffer.clear()
+            self._running = False
             self._bump_state()
             return self.snapshot()
 
@@ -143,7 +153,7 @@ class WebSession:
                 if not handled:
                     self._run_agent(text)
         except Exception as exc:
-            print(f"\n[错误] {exc}", file=sys.stderr)
+            self.buffer.append(f"\n[错误] {exc}\n")
         finally:
             with self._lock:
                 self._running = False
@@ -207,16 +217,16 @@ class WebSession:
                 return workspace
         raise WorkspaceError(f"该工作区不在列表中: {raw}")
 
-    def _activate(self, target: Path) -> None:
-        self._finalize_agent()
-        self.current = target
-        self.buffer.clear()
-        self._agent = self._new_agent(target)
-        self._running = False
-
-    def _new_agent(self, target: Path):
+    def _build_agent(self, target: Path):
+        """构造 agent；注册提示之类的打印在终端与浏览器都不出现。"""
         builder = self._agent_builder or _default_builder()
-        return builder(target, self._new_approval_handler())
+        try:
+            with suppress_output():
+                return builder(target, self._new_approval_handler())
+        except Exception as exc:
+            raise AgentBuildError(
+                f"无法在工作区 {self._label(target)} 初始化 agent: {exc}"
+            ) from exc
 
     def _new_approval_handler(self) -> ApprovalHandler:
         return WebApprovalHandler()
@@ -235,7 +245,7 @@ class WebSession:
         if finalize is None:
             return
         try:
-            with capture_output(self.buffer):
+            with suppress_output():
                 finalize()
         except Exception:
             # trace 收尾失败不影响切换工作区。

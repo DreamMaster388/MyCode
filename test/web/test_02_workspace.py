@@ -187,3 +187,52 @@ def test_workspace_list_is_memory_only(root, builder):
     make_client(first).post("/api/workspaces", json={"path": "sub1"})
     restarted = WebSession(root, BindConfig(), agent_builder=builder)
     assert restarted.snapshot()["workspaces"] == []
+
+
+class ExplodingBuilder:
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, workspace, approval_handler):
+        self.calls += 1
+        if self.calls > 1:
+            raise RuntimeError("模型不可用")
+        return FakeAgent(workspace, approval_handler)
+
+
+def test_build_failure_keeps_previous_state(root):
+    builder = ExplodingBuilder()
+    session = WebSession(root, BindConfig(), agent_builder=builder)
+    client = make_client(session)
+    client.post("/api/workspaces", json={"path": "sub1"})
+
+    resp = client.post("/api/workspaces", json={"path": "sub2"})
+    assert resp.status_code == 500
+    assert "模型不可用" in resp.json()["detail"]
+
+    state = client.get("/api/state").json()
+    assert state["workspaces"] == ["sub1"]
+    assert state["current"] == "sub1"
+    assert session.agent.workspace.name == "sub1"
+
+
+def test_build_output_does_not_reach_terminal_or_buffer(root):
+    import io
+    import sys
+
+    def noisy_builder(workspace, approval_handler):
+        print("✅ 工具 'Read' 已注册。")
+        return FakeAgent(workspace, approval_handler)
+
+    session = WebSession(root, BindConfig(), agent_builder=noisy_builder)
+    terminal = io.StringIO()
+    original = sys.stdout
+    sys.stdout = terminal
+    try:
+        client = TestClient(create_app(session))
+        assert client.post("/api/workspaces", json={"path": "sub1"}).status_code == 200
+    finally:
+        sys.stdout = original
+
+    assert terminal.getvalue() == ""
+    assert "已注册" not in session.output_text()

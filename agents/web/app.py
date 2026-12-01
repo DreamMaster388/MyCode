@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .session import BusyError, WebSession, WorkspaceError
+from .session import AgentBuildError, BusyError, WebSession, WorkspaceError
 from .tree import TreeError, list_directories
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -73,6 +73,8 @@ def _translate(action):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AgentBuildError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 def _sse(event: str, data: dict) -> str:
@@ -80,18 +82,22 @@ def _sse(event: str, data: dict) -> str:
 
 
 async def _event_stream(session: WebSession):
-    """先回放当前输出快照，再推增量；断开由浏览器 EventSource 自行重连。"""
-    yield _sse("snapshot", {"state": session.snapshot(), "buffer": session.output_text()})
-    seq = session.buffer.seq
-    epoch = session.buffer.epoch
-    version = session.state_version
+    """先回放当前输出快照，再推增量；断开由浏览器 EventSource 自行重连。
+
+    快照文本与增量游标必须在同一临界区取回，否则两次读取之间写入的输出会永久丢失。
+    """
+    text, seq, epoch = session.buffer.snapshot_with_cursor()
+    state = session.snapshot()
+    yield _sse("snapshot", {"state": state, "buffer": text})
+    version = state["state_version"]
     while True:
         await asyncio.sleep(_POLL_SECONDS)
         text, new_seq, new_epoch = session.buffer.since(seq, epoch)
         if new_epoch != epoch:
             epoch, seq = new_epoch, new_seq
-            version = session.state_version
-            yield _sse("snapshot", {"state": session.snapshot(), "buffer": session.output_text()})
+            state = session.snapshot()
+            version = state["state_version"]
+            yield _sse("snapshot", {"state": state, "buffer": text})
             continue
         if text:
             seq = new_seq

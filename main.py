@@ -65,7 +65,8 @@ def main(argv=None) -> int:
     try:
         try:
             uvicorn.run(app, host=HOST, port=port, log_config=None,
-                        log_level="critical", access_log=False)
+                        log_level="critical", access_log=False,
+                        timeout_graceful_shutdown=3)
         except SystemExit as exc:
             # uvicorn 日志被关掉了，启动期异常在这里补一条可读提示。
             code = exc.code if isinstance(exc.code, int) else 1

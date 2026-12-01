@@ -54,6 +54,11 @@ class OutputBuffer:
                 return "", len(self._chunks), self._epoch
             return "".join(self._chunks[seq:]), len(self._chunks), self._epoch
 
+    def snapshot_with_cursor(self):
+        """持锁一次取回 (全量文本, seq, epoch)，快照与游标必须来自同一临界区。"""
+        with self._lock:
+            return "".join(self._chunks), len(self._chunks), self._epoch
+
     def clear(self) -> None:
         with self._lock:
             self._chunks.clear()
@@ -86,6 +91,36 @@ class BufferStream(io.TextIOBase):
 
     def writable(self):
         return True
+
+
+class NullStream(io.TextIOBase):
+    """丢弃一切写入：用于把噪声（如工具注册提示）挡在终端之外。"""
+
+    encoding = "utf-8"
+    errors = "replace"
+
+    def write(self, text):
+        return len(text)
+
+    def flush(self):
+        return None
+
+    def isatty(self):
+        return False
+
+    def writable(self):
+        return True
+
+
+@contextmanager
+def suppress_output() -> Iterator[None]:
+    """在 with 块内让 stdout/stderr 什么都收不到（终端与浏览器都不出现）。"""
+    originals = (sys.stdout, sys.stderr)
+    sys.stdout = sys.stderr = NullStream()
+    try:
+        yield
+    finally:
+        sys.stdout, sys.stderr = originals
 
 
 @contextmanager
