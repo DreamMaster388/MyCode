@@ -1,18 +1,23 @@
-"""一次服务进程内的交互状态：启动目录、工作区、输出缓冲与运行状态。"""
+"""一次服务进程内的交互状态：启动目录、工作区、会话、输出缓冲与运行状态。"""
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from ..cli.builtin import AllowCommand, ModeCommand
 from ..cli.registry import CommandRegistry
+from ..context.history import HistoryManager
 from ..core.approval import ApprovalHandler
+from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from .approval import WebApprovalHandler
 from .capture import OutputBuffer, capture_output, suppress_output
 from .config import DEFAULT_PORT, HOST
+from .store import SessionCorrupt, SessionStore
 
 
 class WorkspaceError(ValueError):
@@ -27,6 +32,10 @@ class AgentBuildError(RuntimeError):
     """在该工作区构造 agent 失败（配置缺失、模型不可用等）。"""
 
 
+class StorageError(RuntimeError):
+    """会话或工作区索引写入磁盘失败。"""
+
+
 @dataclass(frozen=True)
 class BindConfig:
     """监听地址；主机固定为回环，端口来自启动配置。"""
@@ -38,8 +47,31 @@ class BindConfig:
 AgentBuilder = Callable[[Path, Optional[ApprovalHandler]], object]
 
 
+@dataclass
+class SessionRecord:
+    """工作区下的一段对话；session_id 为空表示尚未落盘的草稿。"""
+
+    workspace: Path
+    session_id: Optional[str] = None
+    title: str = "新会话"
+    created_at: datetime = field(default_factory=datetime.now)
+    updated_at: datetime = field(default_factory=datetime.now)
+    history: Optional[dict] = None
+    transcript: str = ""
+    agent: Any = None
+    unopenable: bool = False
+    # 运行态：只在本次进程内有效，不写盘。
+    mode: AgentMode = AgentMode.BUILD
+    read_roots: list[str] = field(default_factory=list)
+    write_roots: list[str] = field(default_factory=list)
+
+    @property
+    def is_draft(self) -> bool:
+        return self.session_id is None
+
+
 class WebSession:
-    """进程级状态容器；同一时刻只支持一个当前工作区与一个 run。"""
+    """进程级状态容器；同一时刻只支持一个运行。"""
 
     def __init__(
         self,
@@ -53,21 +85,26 @@ class WebSession:
         self.workspaces: list[Path] = []
         self.current: Optional[Path] = None
         self._agent_builder = agent_builder
-        self._agent = None
         self._running = False
         self._state_version = 0
         self._lock = threading.RLock()
         self._registry = self._build_registry()
+        self._sessions: dict[Path, list[SessionRecord]] = {}
+        self._current_session: Optional[SessionRecord] = None
+        self._store = SessionStore(self.startup_dir)
+        self._index_paths: list[str] = []
+        self._restore()
 
     # ---------------- 状态读取 ----------------
     @property
     def agent(self):
         with self._lock:
-            return self._agent
+            session = self._current_session
+            return session.agent if session is not None else None
 
     @property
     def mode_guard(self):
-        return getattr(self._agent, "mode_guard", None)
+        return getattr(self.agent, "mode_guard", None)
 
     @property
     def running(self) -> bool:
@@ -85,21 +122,112 @@ class WebSession:
     def snapshot(self) -> dict:
         """给页面的完整状态；工作区路径展示为相对启动目录的形式。"""
         with self._lock:
+            session = self._current_session
+            current_session = (
+                {"id": session.session_id, "title": session.title}
+                if session is not None and session.session_id
+                else None
+            )
             return {
                 "startup_dir": str(self.startup_dir),
                 "workspaces": [self._label(path) for path in self.workspaces],
                 "workspace_paths": [str(path) for path in self.workspaces],
                 "current": self._label(self.current) if self.current else None,
                 "current_path": str(self.current) if self.current else None,
+                "sessions": {
+                    str(path): [self._session_meta(item) for item in self._sessions_of(path)]
+                    for path in self.workspaces
+                },
+                "current_session": current_session,
+                "draft": session is not None and session.session_id is None,
                 "running": self._running,
                 "host": self.bind.host,
                 "port": self.bind.port,
                 "state_version": self._state_version,
             }
 
+    # ---------------- 持久化 ----------------
+    def _restore(self) -> None:
+        self._index_paths = []
+        for rel in self._store.load_index():
+            try:
+                target = self._validate_workspace(rel)
+            except WorkspaceError:
+                # 失效路径保留在索引里，等目录恢复后再试。
+                if rel not in self._index_paths:
+                    self._index_paths.append(rel)
+                continue
+            label = self._label(target)
+            if label not in self._index_paths:
+                self._index_paths.append(label)
+            if target in self.workspaces:
+                continue
+            self.workspaces.append(target)
+            self._sessions[target] = [
+                self._record_from_meta(target, meta)
+                for meta in self._store.list_sessions(label)
+            ]
+
+    @staticmethod
+    def _record_from_meta(workspace: Path, meta: dict) -> SessionRecord:
+        created = _parse_datetime(meta.get("created_at"))
+        updated = _parse_datetime(meta.get("updated_at")) or created
+        return SessionRecord(
+            workspace=workspace,
+            session_id=str(meta.get("id") or ""),
+            title=str(meta.get("title") or "新会话"),
+            created_at=created or datetime.now(),
+            updated_at=updated or datetime.now(),
+            unopenable=bool(meta.get("unopenable")),
+        )
+
+    def _persist_session(self, session: SessionRecord) -> None:
+        if session.is_draft:
+            return
+        self._store.save(self._label(session.workspace), self._session_payload(session))
+
+    def _save_current(self) -> None:
+        session = self._current_session
+        if session is None or session.is_draft:
+            return
+        try:
+            self._persist_session(session)
+        except Exception as exc:
+            self.buffer.append(f"\n[错误] 会话保存失败：{exc}\n")
+            self._sync_session(session)
+
+    def _session_payload(self, session: SessionRecord) -> dict:
+        return {
+            "version": 1,
+            "session_id": session.session_id,
+            "workspace": self._label(session.workspace),
+            "title": session.title,
+            "created_at": session.created_at.isoformat(),
+            "updated_at": session.updated_at.isoformat(),
+            "history": session.history or {},
+            "transcript": session.transcript,
+        }
+
+    def _save_index(self) -> None:
+        try:
+            self._store.save_index(self._index_paths)
+        except Exception as exc:
+            self.buffer.append(f"\n[错误] 工作区列表保存失败：{exc}\n")
+
+    def _remember_workspace(self, target: Path) -> None:
+        rel = self._label(target)
+        if rel not in self._index_paths:
+            self._index_paths.append(rel)
+        self._save_index()
+
+    def _forget_workspace(self, target: Path) -> None:
+        rel = self._label(target)
+        self._index_paths = [path for path in self._index_paths if path != rel]
+        self._save_index()
+
     # ---------------- 工作区管理 ----------------
     def add_workspace(self, path: str) -> dict:
-        """校验并加入工作区；已存在则直接切换过去。
+        """校验并选中工作区，同时进入一个未落盘的草稿会话。
 
         agent 先构造、成功后才改状态：构造失败时列表、当前工作区与旧 agent 全部保持原样。
         """
@@ -107,12 +235,19 @@ class WebSession:
             self._ensure_idle()
             target = self._validate_workspace(path)
             agent = self._build_agent(target)
-            self._finalize_agent()
-            if target not in self.workspaces:
+            self._finalize_current()
+            added = target not in self.workspaces
+            if added:
                 self.workspaces.append(target)
+                if target not in self._sessions:
+                    self._sessions[target] = [
+                        self._record_from_meta(target, meta)
+                        for meta in self._store.list_sessions(self._label(target))
+                    ]
             self.current = target
-            self._agent = agent
+            self._current_session = SessionRecord(workspace=target, agent=agent)
             self.buffer.clear()
+            self._remember_workspace(target)
             self._running = False
             self._bump_state()
             return self.snapshot()
@@ -123,8 +258,95 @@ class WebSession:
             self._ensure_idle()
             target = self._locate_workspace(path)
             self.workspaces.remove(target)
+            self._sessions.pop(target, None)
             if self.current == target:
-                self._reset_current()
+                self._finalize_current()
+                self._current_session = None
+                self.current = None
+                self.buffer.clear()
+            self._forget_workspace(target)
+            self._store.delete_workspace(self._label(target))
+            self._bump_state()
+            return self.snapshot()
+
+    # ---------------- 会话管理 ----------------
+    def open_session(self, workspace: str, session_id: str) -> dict:
+        """切换到某个历史会话：重建 agent，并装回该会话的原始记录。"""
+        with self._lock:
+            self._ensure_idle()
+            target = self._locate_workspace(workspace)
+            session = self._find_session(target, session_id)
+            if session.unopenable:
+                raise WorkspaceError("该会话文件损坏，无法打开")
+            if session.history is None:
+                data = self._load_session_data(session, target)
+                session.title = str(data.get("title") or session.title)
+            agent = self._build_agent(target)
+            try:
+                if session.history:
+                    agent.history_manager.load_from_dict(session.history)
+                self._apply_runtime_state(session, agent)
+            except WorkspaceError:
+                self._finalize_agent(agent)
+                raise
+            except Exception as exc:
+                self._finalize_agent(agent)
+                session.unopenable = True
+                self._bump_state()
+                raise WorkspaceError("该会话文件损坏，无法打开") from exc
+            self._finalize_current()
+            self.current = target
+            session.agent = agent
+            self._current_session = session
+            self.buffer.clear()
+            if session.transcript:
+                self.buffer.append(session.transcript)
+            self._bump_state()
+            return self.snapshot()
+
+    def rename_session(self, workspace: str, session_id: str, title: str) -> dict:
+        """内联改名；空标题拒绝，改名后不再随首条消息变化。"""
+        with self._lock:
+            self._ensure_idle()
+            text = (title or "").strip()
+            if not text:
+                raise WorkspaceError("会话标题不能为空")
+            target = self._locate_workspace(workspace)
+            session = self._find_session(target, session_id)
+            if session.unopenable:
+                raise WorkspaceError("该会话文件损坏，无法修改")
+            if session.history is None:
+                self._load_session_data(session, target)
+            previous = session.title
+            session.title = text
+            try:
+                self._persist_session(session)
+            except Exception as exc:
+                session.title = previous
+                raise StorageError(f"会话保存失败: {exc}") from exc
+            self._bump_state()
+            return self.snapshot()
+
+    def delete_session(self, workspace: str, session_id: str) -> dict:
+        """删除会话；删除当前会话后回到该工作区的草稿。"""
+        with self._lock:
+            self._ensure_idle()
+            target = self._locate_workspace(workspace)
+            session = self._find_session(target, session_id)
+            is_current = session is self._current_session
+            agent = self._build_agent(target) if is_current else None
+            try:
+                self._store.delete(self._label(target), session_id)
+            except OSError as exc:
+                raise StorageError(f"会话删除失败: {exc}") from exc
+            if is_current:
+                self._finalize_current()
+                self.current = target
+                self._current_session = SessionRecord(workspace=target, agent=agent)
+                self.buffer.clear()
+            sessions = self._sessions.get(target, [])
+            if session in sessions:
+                sessions.remove(session)
             self._bump_state()
             return self.snapshot()
 
@@ -135,10 +357,14 @@ class WebSession:
         if not raw:
             raise WorkspaceError("消息不能为空")
         with self._lock:
-            if self.current is None:
+            if self.current is None or self._current_session is None:
                 raise BusyError("请先选择工作区")
             if self._running:
                 raise BusyError("正在运行，请等本轮结束后再提交")
+            is_command = self._registry.is_command(raw)
+            if not is_command:
+                self._ensure_session_for_chat(raw)
+            self.buffer.append(f"\n👤 {raw}\n")
             self._running = True
         self._bump_state()
         threading.Thread(target=self._run_worker, args=(raw,), daemon=True,
@@ -156,6 +382,11 @@ class WebSession:
             self.buffer.append(f"\n[错误] {exc}\n")
         finally:
             with self._lock:
+                try:
+                    self._sync_current()
+                except Exception as exc:
+                    self.buffer.append(f"\n[错误] 会话同步失败：{exc}\n")
+                self._save_current()
                 self._running = False
             self._bump_state()
 
@@ -173,6 +404,136 @@ class WebSession:
                 if status != "success":
                     print(f"\n{event.data.get('final_text', '')}")
         print()
+
+    # ---------------- 会话内部辅助 ----------------
+    def _ensure_session_for_chat(self, text: str) -> None:
+        """草稿在首条聊天消息时转正；已有会话只刷新最近活动时间。"""
+        session = self._current_session
+        if session is None:
+            raise BusyError("请先选择工作区")
+        now = datetime.now()
+        if session.session_id is not None:
+            session.updated_at = now
+            return
+        session.session_id = self._new_session_id()
+        session.title = _make_title(text)
+        session.created_at = now
+        session.updated_at = now
+        self._sessions.setdefault(session.workspace, []).append(session)
+
+    def _sync_current(self) -> None:
+        session = self._current_session
+        if session is None:
+            return
+        self._sync_session(session)
+
+    def _sync_session(self, session: SessionRecord) -> None:
+        session.transcript = self.buffer.snapshot()
+        history = getattr(session.agent, "history_manager", None)
+        if history is not None:
+            session.history = history.to_dict()
+        self._capture_runtime_state(session)
+
+    def _finalize_current(self) -> None:
+        """收尾当前会话：同步内容并关闭 trace；会话对象本身保留在列表里。"""
+        session = self._current_session
+        if session is None:
+            return
+        self._sync_session(session)
+        agent = session.agent
+        if agent is None:
+            return
+        self._finalize_agent(agent)
+        session.agent = None
+
+    @staticmethod
+    def _finalize_agent(agent) -> None:
+        finalize = getattr(agent, "finalize_trace", None)
+        if finalize is None:
+            return
+        try:
+            with suppress_output():
+                finalize()
+        except Exception:
+            # trace 收尾失败不影响切换会话。
+            pass
+
+    def _mark_corrupt(self, session: SessionRecord) -> None:
+        session.unopenable = True
+        self._bump_state()
+
+    def _apply_runtime_state(self, session: SessionRecord, agent) -> None:
+        """把会话记住的模式与批准目录装回新 agent。"""
+        guard = getattr(agent, "mode_guard", None)
+        if guard is None:
+            return
+        guard.set_mode(session.mode)
+        for path in session.read_roots:
+            guard.add_read_root(path)
+        for path in session.write_roots:
+            guard.add_write_root(path)
+
+    @staticmethod
+    def _capture_runtime_state(session: SessionRecord) -> None:
+        """把当前 agent 的模式与批准目录记到会话上，供切回来时恢复。"""
+        guard = getattr(session.agent, "mode_guard", None)
+        if guard is None:
+            return
+        session.mode = guard.mode
+        session.read_roots = [root.display_path for root in guard.approved_read_roots]
+        session.write_roots = [root.display_path for root in guard.approved_write_roots]
+
+    def _load_session_data(self, session: SessionRecord, target: Path) -> dict:
+        """按需从磁盘装入完整记录；损坏时标记并拒绝。"""
+        try:
+            data = self._store.load(self._label(target), session.session_id or "")
+        except SessionCorrupt as exc:
+            self._mark_corrupt(session)
+            raise WorkspaceError("该会话文件损坏，无法打开") from exc
+        history = data.get("history")
+        transcript = data.get("transcript")
+        if transcript is None:
+            transcript = ""
+        if not isinstance(history, dict) or not isinstance(transcript, str):
+            self._mark_corrupt(session)
+            raise WorkspaceError("该会话文件损坏，无法打开")
+        try:
+            HistoryManager().load_from_dict(history)
+        except Exception as exc:
+            self._mark_corrupt(session)
+            raise WorkspaceError("该会话文件损坏，无法打开") from exc
+        session.history = history
+        session.transcript = transcript
+        session.created_at = (
+            _parse_datetime(data.get("created_at")) or session.created_at
+        )
+        session.updated_at = (
+            _parse_datetime(data.get("updated_at")) or session.updated_at
+        )
+        return data
+
+    def _find_session(self, workspace: Path, session_id: str) -> SessionRecord:
+        for session in self._sessions_of(workspace):
+            if session.session_id == session_id:
+                return session
+        raise WorkspaceError("会话不存在或已被删除")
+
+    def _sessions_of(self, workspace: Path) -> list[SessionRecord]:
+        sessions = self._sessions.setdefault(workspace, [])
+        return sorted(sessions, key=lambda item: item.updated_at, reverse=True)
+
+    @staticmethod
+    def _session_meta(session: SessionRecord) -> dict:
+        return {
+            "id": session.session_id,
+            "title": session.title,
+            "updated_at": session.updated_at.isoformat(),
+            "unopenable": session.unopenable,
+        }
+
+    @staticmethod
+    def _new_session_id() -> str:
+        return f"s-{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}"
 
     # ---------------- 内部辅助 ----------------
     def _ensure_idle(self) -> None:
@@ -231,31 +592,11 @@ class WebSession:
     def _new_approval_handler(self) -> ApprovalHandler:
         return WebApprovalHandler()
 
-    def _reset_current(self) -> None:
-        self._finalize_agent()
-        self.current = None
-        self._agent = None
-        self.buffer.clear()
-
-    def _finalize_agent(self) -> None:
-        agent = self._agent
-        if agent is None:
-            return
-        finalize = getattr(agent, "finalize_trace", None)
-        if finalize is None:
-            return
-        try:
-            with suppress_output():
-                finalize()
-        except Exception:
-            # trace 收尾失败不影响切换工作区。
-            pass
-
     def shutdown(self) -> None:
         """进程退出前收尾：关闭当前 agent 的 trace 文件。"""
         with self._lock:
-            self._finalize_agent()
-            self._agent = None
+            self._finalize_current()
+            self._current_session = None
 
     def _build_registry(self) -> CommandRegistry:
         registry = CommandRegistry()
@@ -272,6 +613,28 @@ class WebSession:
     def _bump_state(self) -> None:
         with self._lock:
             self._state_version += 1
+
+
+def _parse_datetime(value) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
+
+
+def _make_title(text: str) -> str:
+    """首条用户消息折叠为单行，超长截断。"""
+    flat = " ".join((text or "").split())
+    if not flat:
+        return "新会话"
+    if len(flat) > 30:
+        return flat[:30] + "…"
+    return flat
 
 
 def _default_builder() -> AgentBuilder:

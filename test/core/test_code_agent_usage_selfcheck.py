@@ -52,7 +52,7 @@ def _agent(max_steps=1):
         tool_registry=ToolRegistry(),
         max_steps=max_steps,
         config=Config(trace_enabled=False, skills_enabled=False, subagent_enabled=False,
-                      todowrite_enabled=False, devlog_enabled=False, session_enabled=False),
+                      todowrite_enabled=False, devlog_enabled=False),
     )
 
 

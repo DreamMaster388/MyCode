@@ -65,7 +65,6 @@ def build_agent(workdir: str, max_steps: int = 25) -> CodeAgent:
     config = Config(
         trace_enabled=False,
         skills_enabled=False,
-        session_enabled=False,
         subagent_enabled=False,
         todowrite_enabled=False,
         devlog_enabled=False,

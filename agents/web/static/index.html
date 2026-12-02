@@ -17,6 +17,23 @@
   .ws-del { border: 0; background: transparent; color: #999; cursor: pointer; padding: 8px 10px; font-size: 16px; }
   .ws-del:hover { color: #c0392b; }
   .ws-del:disabled { color: #ccc; cursor: not-allowed; }
+  .ws-add-mini { border: 0; background: transparent; color: #2f6fd0; cursor: pointer; padding: 8px 8px 8px 0; font-size: 17px; line-height: 1; }
+  .ws-add-mini:hover { color: #1b4f9c; }
+  .ws-add-mini:disabled { color: #ccc; cursor: not-allowed; }
+  .sessions { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px 14px; padding-left: 6px; border-left: 1px solid #e2e2e2; }
+  .session-row { display: flex; align-items: center; gap: 6px; }
+  .session-name { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 5px 8px; font: inherit; font-size: 13px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 4px; }
+  .session-name:hover { background: #eef4ff; }
+  .session-row.active .session-name { background: #e6efff; }
+  .session-name:disabled { color: #999; cursor: not-allowed; }
+  .session-time { flex: 0 0 auto; color: #999; font-size: 11px; }
+  .session-edit, .session-del { border: 0; background: transparent; color: #bbb; cursor: pointer; padding: 4px 6px; font-size: 15px; line-height: 1; }
+  .session-edit:hover { color: #2f6fd0; }
+  .session-edit:disabled { color: #ddd; cursor: not-allowed; }
+  .session-del:hover { color: #c0392b; }
+  .session-del:disabled { color: #ddd; cursor: not-allowed; }
+  .session-rename { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid #2f6fd0; border-radius: 4px; }
+  .sessions-hint { color: #999; font-size: 12px; padding: 4px 8px; }
   #ws-add { padding: 9px; border: 1px dashed #bbb; border-radius: 6px; background: #fff; font: inherit; cursor: pointer; }
   #ws-add:disabled { color: #aaa; cursor: not-allowed; }
   .hint { color: #777; font-size: 12px; margin: 0; line-height: 1.5; }
@@ -27,8 +44,9 @@
   #input:disabled { background: #f3f3f3; }
   #send { padding: 0 18px; border: 1px solid #2f6fd0; border-radius: 6px; background: #2f6fd0; color: #fff; font: inherit; cursor: pointer; }
   #send:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
-  #modal[hidden] { display: none; }
-  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+  #modal[hidden], #confirm[hidden] { display: none; }
+  #modal, #confirm { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+  #confirm { z-index: 10; }
   .modal { width: min(620px, 92vw); max-height: 78vh; background: #fff; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
   .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid #eee; }
   .modal-head h2 { font-size: 15px; margin: 0; }
@@ -42,6 +60,10 @@
   .kids { margin-left: 16px; border-left: 1px dotted #ddd; padding-left: 4px; }
   .tag { margin-left: 6px; font-size: 11px; color: #888; border: 1px solid #ddd; border-radius: 10px; padding: 0 6px; }
   .tag.warn { color: #a06000; border-color: #e8d4a8; }
+  .confirm-text { margin: 0; padding: 14px; line-height: 1.6; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 14px 14px; }
+  .confirm-actions button { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 5px 14px; font: inherit; cursor: pointer; }
+  #confirm-ok { border-color: #c0392b; background: #c0392b; color: #fff; }
 </style>
 </head>
 <body>
@@ -71,6 +93,17 @@
     </div>
   </div>
 
+  <div id="confirm" hidden>
+    <div class="modal">
+      <div class="modal-head"><h2>确认删除</h2></div>
+      <p class="confirm-text" id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" type="button">取消</button>
+        <button id="confirm-ok" type="button">删除</button>
+      </div>
+    </div>
+  </div>
+
 <script>
 const outputEl = document.getElementById('output');
 const inputEl = document.getElementById('input');
@@ -81,6 +114,9 @@ const statusEl = document.getElementById('status');
 const modal = document.getElementById('modal');
 const treeEl = document.getElementById('tree');
 const treeRootEl = document.getElementById('tree-root');
+const confirmEl = document.getElementById('confirm');
+const confirmTextEl = document.getElementById('confirm-text');
+let lastState = null;
 
 function setStatus(text) { statusEl.textContent = text; }
 
@@ -107,7 +143,17 @@ async function api(path, options = {}) {
   return resp.json();
 }
 
+function formatTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+
 function renderState(state) {
+  lastState = state;
   listEl.innerHTML = '';
   state.workspace_paths.forEach((path, index) => {
     const row = document.createElement('div');
@@ -116,9 +162,16 @@ function renderState(state) {
     const nameBtn = document.createElement('button');
     nameBtn.className = 'ws-name';
     nameBtn.textContent = state.workspaces[index];
-    nameBtn.title = path;
+    nameBtn.title = `${path}（单击选中并展开会话）`;
     nameBtn.disabled = state.running;
     nameBtn.onclick = () => selectWorkspace(path);
+
+    const addBtn = document.createElement('button');
+    addBtn.className = 'ws-add-mini';
+    addBtn.textContent = '+';
+    addBtn.title = '新建会话';
+    addBtn.disabled = state.running;
+    addBtn.onclick = () => selectWorkspace(path);
 
     const delBtn = document.createElement('button');
     delBtn.className = 'ws-del';
@@ -127,8 +180,64 @@ function renderState(state) {
     delBtn.disabled = state.running;
     delBtn.onclick = () => removeWorkspace(path);
 
-    row.append(nameBtn, delBtn);
+    row.append(nameBtn, addBtn, delBtn);
     listEl.append(row);
+
+    if (path === state.current_path) {
+      const box = document.createElement('div');
+      box.className = 'sessions';
+      const sessions = (state.sessions && state.sessions[path]) || [];
+      const currentId = state.current_session && state.current_session.id;
+      if (!sessions.length && !state.draft) {
+        const hint = document.createElement('div');
+        hint.className = 'sessions-hint';
+        hint.textContent = '还没有会话，发送第一条消息即可创建';
+        box.append(hint);
+      }
+      sessions.forEach((item) => {
+        const itemRow = document.createElement('div');
+        itemRow.className = 'session-row' + (item.id === currentId ? ' active' : '');
+        const titleBtn = document.createElement('button');
+        titleBtn.className = 'session-name';
+        titleBtn.textContent = item.title;
+        titleBtn.title = item.unopenable ? '会话文件损坏，无法打开' : item.title;
+        titleBtn.disabled = state.running;
+        titleBtn.onclick = () => openSession(path, item.id);
+        if (item.unopenable) {
+          const tag = document.createElement('span');
+          tag.className = 'tag warn';
+          tag.textContent = '损坏';
+          titleBtn.append(tag);
+        }
+        const time = document.createElement('span');
+        time.className = 'session-time';
+        time.textContent = formatTime(item.updated_at);
+
+        const editBtn = document.createElement('button');
+        editBtn.className = 'session-edit';
+        editBtn.textContent = '✎';
+        editBtn.title = '重命名';
+        editBtn.disabled = state.running || item.unopenable;
+        editBtn.onclick = () => beginRename(itemRow, titleBtn, path, item);
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'session-del';
+        delBtn.textContent = '×';
+        delBtn.title = '删除会话';
+        delBtn.disabled = state.running;
+        delBtn.onclick = () => deleteSession(path, item.id, item.title);
+
+        itemRow.append(titleBtn, time, editBtn, delBtn);
+        box.append(itemRow);
+      });
+      if (state.draft) {
+        const hint = document.createElement('div');
+        hint.className = 'sessions-hint';
+        hint.textContent = '未保存的新会话';
+        box.append(hint);
+      }
+      listEl.append(box);
+    }
   });
 
   const usable = Boolean(state.current) && !state.running;
@@ -142,7 +251,8 @@ function renderState(state) {
     setStatus('先选择工作区，才能开始对话。');
     inputEl.placeholder = '选择工作区后即可输入…';
   } else {
-    setStatus(`当前工作区：${state.current}`);
+    const sessionTitle = state.current_session ? state.current_session.title : '未保存的新会话';
+    setStatus(`当前工作区：${state.current} · ${sessionTitle}`);
     inputEl.placeholder = '输入消息，Enter 发送，Shift+Enter 换行；支持 /mode、/allow';
   }
 }
@@ -150,6 +260,7 @@ function renderState(state) {
 async function selectWorkspace(path) {
   try {
     const state = await api('/api/workspaces', { method: 'POST', body: JSON.stringify({ path }) });
+    outputEl.textContent = '';
     renderState(state);
     closeModal();
   } catch (err) {
@@ -158,13 +269,87 @@ async function selectWorkspace(path) {
   }
 }
 
+async function openSession(workspacePath, sessionId) {
+  try {
+    const state = await api('/api/sessions/open', {
+      method: 'POST',
+      body: JSON.stringify({ workspace: workspacePath, session_id: sessionId }),
+    });
+    renderState(state);
+  } catch (err) {
+    errorLine(err.message);
+  }
+}
+
 async function removeWorkspace(path) {
+  if (!(await askConfirm(`删除工作区「${path}」？它下面的会话会一起删除，且无法恢复。`))) return;
   try {
     const state = await api(`/api/workspaces?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
     renderState(state);
   } catch (err) {
     errorLine(err.message);
   }
+}
+
+async function deleteSession(workspacePath, sessionId, title) {
+  if (!(await askConfirm(`删除会话「${title}」？删除后无法恢复。`))) return;
+  try {
+    const state = await api(
+      `/api/sessions?workspace=${encodeURIComponent(workspacePath)}&session_id=${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' },
+    );
+    renderState(state);
+  } catch (err) {
+    errorLine(err.message);
+  }
+}
+
+function beginRename(itemRow, titleBtn, workspacePath, item) {
+  if (item.unopenable) return;
+  const input = document.createElement('input');
+  input.className = 'session-rename';
+  input.value = item.title;
+  titleBtn.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    if (!save) { renderState(lastState); return; }
+    try {
+      const state = await api('/api/sessions', {
+        method: 'PATCH',
+        body: JSON.stringify({ workspace: workspacePath, session_id: item.id, title: input.value }),
+      });
+      renderState(state);
+    } catch (err) {
+      errorLine(err.message);
+      renderState(lastState);
+    }
+  };
+  input.onkeydown = (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  };
+  input.onblur = () => finish(true);
+}
+
+function askConfirm(message) {
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+    confirmTextEl.textContent = message;
+    confirmEl.hidden = false;
+  });
+}
+
+let confirmResolve = null;
+function settleConfirm(value) {
+  if (!confirmResolve) return;
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  confirmEl.hidden = true;
+  resolve(value);
 }
 
 function makeNode(node) {
@@ -267,6 +452,9 @@ inputEl.addEventListener('keydown', (event) => {
 addEl.onclick = openModal;
 document.getElementById('modal-close').onclick = closeModal;
 modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(); });
+document.getElementById('confirm-ok').onclick = () => settleConfirm(true);
+document.getElementById('confirm-cancel').onclick = () => settleConfirm(false);
+confirmEl.addEventListener('click', (event) => { if (event.target === confirmEl) settleConfirm(false); });
 
 const stream = new EventSource('/api/stream');
 stream.addEventListener('snapshot', (event) => {

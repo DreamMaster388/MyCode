@@ -90,23 +90,15 @@ class Agent(ABC):
                 skill_tool = SkillTool(skill_loader=self.skill_loader)
                 self.tool_registry.register_tool(skill_tool)
 
-        # 新增：会话持久化组件
+        # 会话元数据
         from datetime import datetime
-        from .session_store import SessionStore
 
-        self.session_store: Optional[SessionStore] = None
-        if self.config.session_enabled:
-            self.session_store = SessionStore(self.config.session_dir)
-
-        # 会话元数据（用于保存）
         self._session_metadata = {
             "created_at": datetime.now().isoformat(),
             "total_tokens": 0,
             "total_steps": 0,
             "duration_seconds": 0
         }
-
-        self._start_time = datetime.now()
 
         # 新增：子代理机制组件
         if self.config.subagent_enabled and self.tool_registry:
@@ -352,82 +344,6 @@ class Agent(ABC):
             except Exception as exc:
                 return f"❌ 工具调用失败：{exc}"
         return f"❌ 错误：未找到工具 '{tool_name}'"
-
-    # ==================== 会话持久化能力 ====================
-
-    def _auto_save(self):
-        """自动保存会话（静默失败）"""
-        if not self.session_store:
-            return
-
-        try:
-            self.session_store.save(
-                agent_config=self._get_agent_config(),
-                history=self.history_manager.get_history(),
-                tool_schema_hash=self.compute_tool_schema_hash()
-            )
-        except Exception as e:
-            # 自动保存失败不影响主流程
-            if self.config.debug:
-                print(f"⚠️ 自动保存失败: {e}")
-
-    def _get_agent_config(self) -> Dict[str, Any]:
-        """ 获取Agent配置信息
-
-        Returns:
-            配置字典
-        """
-        config = {
-            "name": self.name,
-            "agent_type": self.__class__.__name__,
-            "llm_provider": getattr(self.llm, 'provider', 'unknown'),
-            "llm_model": getattr(self.llm, 'model_id', getattr(self.llm, 'model', 'unknown')),
-        }
-
-        # 添加 max_steps（如果存在）
-        if hasattr(self, 'max_steps'):
-            config["max_steps"] = self.max_steps
-
-        return config
-
-    def _compute_tool_schema_hash(self) -> str:
-        """计算工具 Schema 哈希
-
-        用于检测工具定义是否变化
-
-        Returns:
-            工具 Schema 哈希值（16位）
-        """
-        if not self.tool_registry:
-            return "no-tools"
-
-        import json
-        from hashlib import sha256
-
-        # 收集所有工具的签名
-        tools_signature = {}
-
-        for tool_name in sorted(self.tool_registry.list_tools()):
-            tool = self.tool_registry.get_tool(tool_name)
-            if tool:
-                tools_signature[tool_name] = {
-                    "name": tool.name,
-                    "description": tool.description[:100] if tool.description else "",
-                    "parameters": list(tool.parameters.keys()) if hasattr(tool, 'parameters') and tool.parameters else []
-                }
-
-        schema_str = json.dumps(tools_signature, sort_keys=True)
-        return sha256(schema_str.encode()).hexdigest()[:16]
-
-    def _get_read_cache(self) -> Dict[str, Dict]:
-        """获取 Read 工具的元数据缓存
-
-        Returns:
-            元数据缓存字典
-        """
-        if self.tool_registry and hasattr(self.tool_registry, 'read_metadata_cache'):
-            return self.tool_registry.read_metadata_cache
-        return {}
 
     # ==================== 子代理机制 ====================
     def run_as_subagent(
