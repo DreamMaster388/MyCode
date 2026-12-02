@@ -50,14 +50,17 @@ def test_full_raw_history_round_trips(tmp_path):
     manager.append(Message("摘要", "summary", replace=[0, 1]))
 
     payload = {
-        "version": 1,
+        "version": 2,
         "session_id": "s-1",
         "workspace": "proj",
         "title": "标题",
         "created_at": "2025-01-02T03:04:05",
         "updated_at": "2025-01-02T04:05:06",
         "history": manager.to_dict(),
-        "transcript": "第一行\n第二行",
+        "events": [
+            {"id": "e1", "type": "user", "text": "问题"},
+            {"id": "e2", "type": "assistant", "step": 1, "text": "回答"},
+        ],
     }
     store.save("proj", payload)
 
@@ -102,8 +105,8 @@ def test_corrupt_session_file_is_listed_as_unopenable(tmp_path):
 def test_save_leaves_no_temp_file(tmp_path):
     store = SessionStore(tmp_path)
     store.save("proj", {
-        "session_id": "s-1", "title": "t", "created_at": "", "updated_at": "",
-        "history": {}, "transcript": "",
+        "version": 2, "session_id": "s-1", "title": "t",
+        "created_at": "", "updated_at": "", "history": {}, "events": [],
     })
     files = [path.name for path in store.workspace_dir("proj").iterdir()]
     assert files == ["s-1.json"]
@@ -114,7 +117,7 @@ def restart(root, builder):
     return WebSession(root, BindConfig(), agent_builder=builder)
 
 
-def test_restart_restores_workspace_session_and_transcript(root):
+def test_restart_restores_workspace_session_and_events(root):
     first = WebSession(root, BindConfig(), agent_builder=Builder())
     client = make_client(first)
     select(client)
@@ -138,9 +141,39 @@ def test_restart_restores_workspace_session_and_transcript(root):
         json={"workspace": "proj", "session_id": session_id},
     )
     assert resp.status_code == 200
-    assert "回答：第一轮" in restarted.output_text()
+    events = restarted.event_snapshot()[0]
+    assert any(event["type"] == "assistant" and event["text"] == "回答：第一轮"
+               for event in events)
     history = restarted.agent.history_manager.get_history()
     assert [message.content for message in history] == ["第一轮", "回答：第一轮"]
+
+
+def test_old_transcript_session_is_marked_unopenable(root):
+    first = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(first)
+    select(client)
+    send(client, first, "第一轮")
+    session_id = sessions_of(current_state(client))[0]["id"]
+    first.shutdown()
+
+    path = _session_path(root, "proj", session_id)
+    _write_session(path, lambda data: (
+        data.update(version=1),
+        data.pop("events", None),
+        data.update(transcript="旧文本"),
+    ))
+
+    restarted = restart(root, Builder())
+    items = restarted.snapshot()["sessions"][str(root / "proj")]
+    assert items[0]["unopenable"] is True
+
+    client = TestClient(create_app(restarted))
+    resp = client.post(
+        "/api/sessions/open",
+        json={"workspace": "proj", "session_id": session_id},
+    )
+    assert resp.status_code == 400
+    assert "损坏" in resp.json()["detail"]
 
 
 def test_restart_marks_corrupt_session_and_rejects_open(root):
@@ -199,8 +232,13 @@ def test_save_failure_is_reported_and_memory_survives(root, monkeypatch):
     monkeypatch.setattr(session._store, "save", explode)
     send(client, session, "第二条")
 
-    assert "会话保存失败" in session.output_text()
-    assert "磁盘已满" in session.output_text()
+    events = session.event_snapshot()[0]
+    assert any(
+        event["type"] == "error"
+        and "会话保存失败" in event["text"]
+        and "磁盘已满" in event["text"]
+        for event in events
+    )
     assert len(sessions_of(current_state(client))) == 1
     assert session.running is False
 

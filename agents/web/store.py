@@ -126,7 +126,10 @@ class SessionStore:
             "title": str(data.get("title") or "新会话"),
             "created_at": str(data.get("created_at") or updated),
             "updated_at": str(updated),
-            "unopenable": False,
+            "unopenable": not (
+                data.get("version") == 2
+                and isinstance(data.get("events"), list)
+            ),
         }
 
     @staticmethod

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .session import AgentBuildError, BusyError, StorageError, WebSession, WorkspaceError
@@ -39,6 +40,7 @@ class ChatIn(BaseModel):
 def create_app(session: WebSession) -> FastAPI:
     app = FastAPI(title="MyCode Web", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.session = session
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
     @app.get("/")
     def index() -> FileResponse:
@@ -108,27 +110,38 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def _event_stream(session: WebSession):
-    """先回放当前输出快照，再推增量；断开由浏览器 EventSource 自行重连。
-
-    快照文本与增量游标必须在同一临界区取回，否则两次读取之间写入的输出会永久丢失。
-    """
-    text, seq, epoch = session.buffer.snapshot_with_cursor()
+def _snapshot_payload(session: WebSession) -> tuple[dict, int, int]:
+    events, event_seq, event_epoch = session.event_snapshot()
     state = session.snapshot()
-    yield _sse("snapshot", {"state": state, "buffer": text})
-    version = state["state_version"]
+    return (
+        {"state": state, "events": events, "event_cursor": event_seq},
+        event_epoch,
+        state["state_version"],
+    )
+
+
+async def _event_stream(session: WebSession):
+    """先回放事件快照，再推增量；断开由浏览器 EventSource 自行重连。
+
+    快照与游标来自同一临界区，避免两次读取之间产生的事件永久丢失。
+    """
+    payload, event_epoch, version = _snapshot_payload(session)
+    yield _sse("snapshot", payload)
     while True:
         await asyncio.sleep(_POLL_SECONDS)
-        text, new_seq, new_epoch = session.buffer.since(seq, epoch)
-        if new_epoch != epoch:
-            epoch, seq = new_epoch, new_seq
-            state = session.snapshot()
-            version = state["state_version"]
-            yield _sse("snapshot", {"state": state, "buffer": text})
+
+        patches, new_seq, new_epoch = session.event_patches(
+            payload["event_cursor"], event_epoch
+        )
+        if new_epoch != event_epoch:
+            payload, event_epoch, version = _snapshot_payload(session)
+            yield _sse("snapshot", payload)
             continue
-        if text:
-            seq = new_seq
-            yield _sse("text", {"text": text})
+        if patches:
+            payload["event_cursor"] = new_seq
+            for patch in patches:
+                yield _sse("patch", patch)
+
         if session.state_version != version:
             version = session.state_version
             yield _sse("state", {"state": session.snapshot()})

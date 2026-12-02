@@ -143,13 +143,13 @@ def test_invalid_workspace_paths_are_rejected(root, session, tmp_path, target):
     assert session.workspaces == []
 
 
-def test_switching_clears_output_and_finalizes_previous_agent(session, builder):
+def test_switching_clears_events_and_finalizes_previous_agent(session, builder):
     client = make_client(session)
     client.post("/api/workspaces", json={"path": "sub1"})
-    session.buffer.append("旧工作区输出")
+    session._record_event({"type": "user", "text": "旧工作区输出"})
     client.post("/api/workspaces", json={"path": "sub2"})
 
-    assert session.buffer.snapshot() == ""
+    assert session.event_snapshot()[0] == []
     assert builder.built[0].finalize_calls == 1
     assert builder.built[-1].workspace.name == "sub2"
 
@@ -157,13 +157,13 @@ def test_switching_clears_output_and_finalizes_previous_agent(session, builder):
 def test_remove_current_returns_to_unselected(session, builder):
     client = make_client(session)
     client.post("/api/workspaces", json={"path": "sub1"})
-    session.buffer.append("有内容")
+    session._record_event({"type": "user", "text": "有内容"})
     resp = client.delete("/api/workspaces", params={"path": "sub1"})
     assert resp.status_code == 200
     state = resp.json()
     assert state["current"] is None
     assert state["workspaces"] == []
-    assert session.buffer.snapshot() == ""
+    assert session.event_snapshot()[0] == []
     assert builder.built[0].finalize_calls == 1
 
 
@@ -219,23 +219,12 @@ def test_build_failure_keeps_previous_state(root):
     assert session.agent.workspace.name == "sub1"
 
 
-def test_build_output_does_not_reach_terminal_or_buffer(root):
-    import io
-    import sys
-
+def test_build_output_does_not_enter_events(root):
     def noisy_builder(workspace, approval_handler):
         print("✅ 工具 'Read' 已注册。")
         return FakeAgent(workspace, approval_handler)
 
     session = WebSession(root, BindConfig(), agent_builder=noisy_builder)
-    terminal = io.StringIO()
-    original = sys.stdout
-    sys.stdout = terminal
-    try:
-        client = TestClient(create_app(session))
-        assert client.post("/api/workspaces", json={"path": "sub1"}).status_code == 200
-    finally:
-        sys.stdout = original
-
-    assert terminal.getvalue() == ""
-    assert "已注册" not in session.output_text()
+    client = TestClient(create_app(session))
+    assert client.post("/api/workspaces", json={"path": "sub1"}).status_code == 200
+    assert session.event_snapshot()[0] == []

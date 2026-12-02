@@ -95,12 +95,6 @@ class BaseLLMAdapter(ABC):
         """ 流式调用并支持工具调用（Function Calling），子类应实现 """
         raise NotImplementedError
 
-    def _is_thinking_model(self, model_name: str) -> bool:
-        """ 判断是否为thinking model """
-        thinking_keywords = ["reasoner", "o1", "o3","thinking"]
-        model_lower = model_name.lower()
-        return any(keyword in model_lower for keyword in thinking_keywords)
-
     def _map_error(self, e: Exception) -> LLMException:
         """将 SDK 异常映射为统一 LLMException（子类可覆盖）"""
         return LLMException(str(e), LLMErrorCode.UNKNOWN_ERROR, cause=e)
@@ -169,19 +163,12 @@ class OpenAIAdapter(BaseLLMAdapter):
 
             latency_ms = int((time.time() - start_time) * 1000)
 
-            # 提取内容和推理过程
+            # 提取内容和推理过程：思考能力按响应字段判定，不看模型名。
             choice = response.choices[0]
             content = choice.message.content or ""
-            reasoning_content = None
-
-            #Thinking model特殊处理
-            if self._is_thinking_model(self.model):
-                # OpenAI o1系列：reasoning_content在message中
-                if hasattr(choice.message, 'reasoning_content'):
-                    reasoning_content = choice.message.reasoning_content
-                # DeepSeek reasoner：可能在其他字段
-                elif hasattr(choice, 'reasoning_content'):
-                    reasoning_content = choice.reasoning_content
+            reasoning_content = getattr(choice.message, "reasoning_content", None)
+            if reasoning_content is None:
+                reasoning_content = getattr(choice, "reasoning_content", None)
 
             # 提取Usage信息
             usage = _parse_usage(getattr(response, "usage", None))
@@ -232,13 +219,12 @@ class OpenAIAdapter(BaseLLMAdapter):
                             # yield 阶段性return，stream_invoke调用时，每生成一个chunk，就供消费者消费
                             yield content
 
-                        # Thinking model的推理过程
-                        if self._is_thinking_model(model_name=self.model):
-                            reasoning_delta = getattr(delta, "reasoning_content", None)
-                            if reasoning_delta:
-                                if reasoning_content is None:
-                                    reasoning_content = ""
-                                reasoning_content += reasoning_delta
+                        # 推理过程：有字段就采集，不看模型名
+                        reasoning_delta = getattr(delta, "reasoning_content", None)
+                        if reasoning_delta:
+                            if reasoning_content is None:
+                                reasoning_content = ""
+                            reasoning_content += reasoning_delta
 
                 # 提取usage(流式最后一个chunk可能包含)
                 if hasattr(chunk, 'usage') and chunk.usage:
@@ -334,7 +320,6 @@ class OpenAIAdapter(BaseLLMAdapter):
             tool_index: Dict[int, Dict[str, str]] = {}  # index -> {id, name, arguments}
             usage: Dict[str, int] = {}
             finish_reason: Optional[str] = None
-            is_thinking = self._is_thinking_model(self.model)
 
             for chunk in response:
                 choices = getattr(chunk, "choices", None)
@@ -344,15 +329,14 @@ class OpenAIAdapter(BaseLLMAdapter):
                     if fc:
                         finish_reason = fc
                     if delta is not None:
-                        # 思考过程（thinking model）
-                        if is_thinking:
-                            thinking = getattr(delta, "reasoning_content", None)
-                            if thinking:
-                                reasoning_parts.append(thinking)
-                                yield LLMStreamChunk(
-                                    type=LLMStreamChunkType.THINKING,
-                                    text=thinking
-                                )
+                        # 思考过程：有 reasoning_content 就当思考，不看模型名
+                        thinking = getattr(delta, "reasoning_content", None)
+                        if thinking:
+                            reasoning_parts.append(thinking)
+                            yield LLMStreamChunk(
+                                type=LLMStreamChunkType.THINKING,
+                                text=thinking
+                            )
                         # 正文
                         content = getattr(delta, "content", None)
                         if content:

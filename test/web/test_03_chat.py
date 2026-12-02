@@ -1,4 +1,4 @@
-"""03 对话与输出流：捕获适配器 seam + HTTP 契约 seam。"""
+"""03 对话与事件增量：HTTP + SSE 契约 seam。"""
 import contextlib
 import io
 import json
@@ -12,68 +12,7 @@ from fastapi.testclient import TestClient
 
 from agents.core.streaming import StreamEvent, StreamEventType
 from agents.web.app import create_app
-from agents.web.capture import OutputBuffer, capture_output
 from agents.web.session import BindConfig, WebSession
-
-
-# ---------------- seam 二：输出捕获适配器 ----------------
-def test_write_without_newline_is_delivered_immediately():
-    buffer = OutputBuffer()
-    with capture_output(buffer):
-        import sys
-
-        sys.stdout.write("执行中")
-    assert buffer.snapshot() == "执行中"
-
-
-def test_multibyte_characters_are_not_split():
-    buffer = OutputBuffer()
-    with capture_output(buffer):
-        import sys
-
-        sys.stdout.write("中")
-        sys.stdout.write("文")
-    assert buffer.snapshot() == "中文"
-    assert "\ufffd" not in buffer.snapshot()
-
-
-def test_capture_keeps_order_and_leaves_terminal_silent():
-    import sys
-
-    buffer = OutputBuffer()
-    terminal = io.StringIO()
-    original = sys.stdout
-    sys.stdout = terminal
-    try:
-        with capture_output(buffer):
-            print("第一行")
-            print("第二行", end="")
-    finally:
-        sys.stdout = original
-    assert buffer.snapshot() == "第一行\n第二行"
-    assert terminal.getvalue() == ""
-
-
-def test_capture_restores_streams_and_increments_are_ordered():
-    buffer = OutputBuffer()
-    with capture_output(buffer):
-        print("a", end="")
-        first_seq = buffer.seq
-        print("b", end="")
-    text, seq, _ = buffer.since(0, buffer.epoch)
-    assert text == "ab"
-    assert seq > first_seq
-    assert buffer.since(seq, buffer.epoch)[0] == ""
-
-
-def test_clear_marks_epoch_for_reset():
-    buffer = OutputBuffer()
-    buffer.append("旧")
-    epoch = buffer.epoch
-    buffer.clear()
-    text, _, new_epoch = buffer.since(0, epoch)
-    assert new_epoch != epoch
-    assert text == ""
 
 
 # ---------------- seam 一：HTTP 契约 ----------------
@@ -94,14 +33,16 @@ class ScriptedAgent:
         return ModeGuard()
 
     def stream_run(self, text):
-        print("Executing tool: Read", flush=True)
-        yield StreamEvent.create(StreamEventType.THINKING, "CodingAgent", text="先想想")
-        yield StreamEvent.create(StreamEventType.LLM_CHUNK, "CodingAgent", text="答案")
+        yield StreamEvent.create(StreamEventType.THINKING, "CodingAgent",
+                                 text="先想想", step=1)
+        yield StreamEvent.create(StreamEventType.LLM_CHUNK, "CodingAgent",
+                                 text="答案", step=1)
         if self.gate is not None:
             self.gate.wait(timeout=30)
-            yield StreamEvent.create(StreamEventType.LLM_CHUNK, "CodingAgent", text="续答")
+            yield StreamEvent.create(StreamEventType.LLM_CHUNK, "CodingAgent",
+                                     text="续答", step=1)
         yield StreamEvent.create(StreamEventType.AGENT_FINISH, "CodingAgent",
-                                 status="success", final_text="答案")
+                                 status="success", final_text="答案", step=1)
 
 
 @pytest.fixture
@@ -220,12 +161,22 @@ def test_chat_streams_incremental_output(workspace_root):
                         events.extend(parse_sse([block]))
                     if any(name == "snapshot" for name, _ in events):
                         gate.set()
-                    if any(name == "text" and "续答" in data["text"] for name, data in events):
+                    if any(
+                        name == "patch"
+                        and data.get("op") == "append"
+                        and "续答" in data.get("text", "")
+                        for name, data in events
+                    ):
                         break
                     if any(name == "state" and data["state"]["running"] is False for name, data in events):
                         break
                     assert time.time() < deadline, f"未收到增量输出: {events}"
-            assert any(name == "text" and "续答" in data["text"] for name, data in events)
+            assert any(
+                name == "patch"
+                and data.get("op") == "append"
+                and "续答" in data.get("text", "")
+                for name, data in events
+            )
         finally:
             client.close()
     assert session.running is False
@@ -246,9 +197,12 @@ def test_stream_replays_existing_output_to_new_connection(workspace_root):
             http.close()
 
     snapshot = [data for name, data in events if name == "snapshot"][0]
-    assert "Executing tool" in snapshot["buffer"]
-    assert "🧠" in snapshot["buffer"]
-    assert "答案" in snapshot["buffer"]
+    events = snapshot["events"]
+    assert any(event["type"] == "thinking" and "先想想" in event.get("text", "")
+               for event in events)
+    assert any(event["type"] == "assistant" and event.get("text") == "答案"
+               for event in events)
+    assert snapshot["event_cursor"] >= len(events)
 
 
 def test_running_state_blocks_second_submission(workspace_root):
@@ -316,31 +270,23 @@ def test_run_exception_is_reported_to_browser_not_terminal(workspace_root):
     finally:
         sys.stdout = original
 
-    assert "[错误] boom" in session.output_text()
-    assert "boom" not in terminal.getvalue()
+    assert terminal.getvalue() == ""
+    events = session.event_snapshot()[0]
+    errors = [event for event in events if event["type"] == "error"]
+    assert any("boom" in event["text"] for event in errors)
 
 
-def test_stream_snapshot_cursor_has_no_gap(workspace_root):
-    """快照与游标来自同一临界区：快照之后追加的块必须以 text 帧补发。"""
-    import asyncio
-
-    from agents.web.app import _event_stream
-
+def test_event_snapshot_and_patches_have_no_gap(workspace_root):
+    """快照与游标来自同一临界区：之后创建的事件必须作为补丁补发。"""
     session = WebSession(workspace_root, BindConfig(), agent_builder=lambda ws, h: None)
-    session.buffer.append("A")
+    session.add_workspace("proj")
 
-    async def drive():
-        gen = _event_stream(session)
-        first = await gen.__anext__()
-        session.buffer.append("B")
-        frames = []
-        try:
-            frames.append(await asyncio.wait_for(gen.__anext__(), timeout=1))
-        except asyncio.TimeoutError:
-            pass
-        await gen.aclose()
-        return first, frames
+    events, seq, epoch = session.event_snapshot()
+    session._record_event({"type": "user", "text": "A"})
+    patches, new_seq, new_epoch = session.event_patches(seq, epoch)
 
-    first, frames = asyncio.run(drive())
-    assert "\"buffer\": \"A\"" in first
-    assert any("B" in frame for frame in frames), "快照后追加的块没有被补发"
+    assert events == []
+    assert new_epoch == epoch
+    assert [patch["op"] for patch in patches] == ["create"]
+    assert patches[0]["event"]["text"] == "A"
+    assert new_seq == seq + 1

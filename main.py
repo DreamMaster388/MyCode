@@ -30,6 +30,7 @@ from agents.web.config import (
     ssh_tunnel_hint,
 )
 from agents.web.session import BindConfig, WebSession
+from agents.web.silence import silence_process_output
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -61,6 +62,7 @@ def main(argv=None) -> int:
     print(f"监听地址: http://{HOST}:{port}")
     print(ssh_tunnel_hint(port))
     print("退出: Ctrl+C（浏览器是唯一交互入口）", flush=True)
+    silence_process_output()
 
     try:
         try:

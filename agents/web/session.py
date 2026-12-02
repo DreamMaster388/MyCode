@@ -15,8 +15,8 @@ from ..core.approval import ApprovalHandler
 from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from .approval import WebApprovalHandler
-from .capture import OutputBuffer, capture_output, suppress_output
 from .config import DEFAULT_PORT, HOST
+from .events import EventLog
 from .store import SessionCorrupt, SessionStore
 
 
@@ -57,7 +57,7 @@ class SessionRecord:
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     history: Optional[dict] = None
-    transcript: str = ""
+    events: EventLog = field(default_factory=EventLog)
     agent: Any = None
     unopenable: bool = False
     # 运行态：只在本次进程内有效，不写盘。
@@ -81,12 +81,12 @@ class WebSession:
     ) -> None:
         self.startup_dir = Path(startup_dir).resolve()
         self.bind = bind
-        self.buffer = OutputBuffer()
         self.workspaces: list[Path] = []
         self.current: Optional[Path] = None
         self._agent_builder = agent_builder
         self._running = False
         self._state_version = 0
+        self._event_epoch = 0
         self._lock = threading.RLock()
         self._registry = self._build_registry()
         self._sessions: dict[Path, list[SessionRecord]] = {}
@@ -116,8 +116,38 @@ class WebSession:
         with self._lock:
             return self._state_version
 
-    def output_text(self) -> str:
-        return self.buffer.snapshot()
+    @property
+    def event_epoch(self) -> int:
+        with self._lock:
+            return self._event_epoch
+
+    # ---------------- 页面事件流 ----------------
+    def event_snapshot(self) -> tuple[list[dict], int, int]:
+        """当前会话的事件全量、补丁游标与页面事件 epoch。"""
+        with self._lock:
+            session = self._current_session
+            if session is None:
+                return [], 0, self._event_epoch
+            events, seq, _ = session.events.snapshot_with_cursor()
+            return events, seq, self._event_epoch
+
+    def event_patches(self, seq: int, epoch: int) -> tuple[list[dict], int, int]:
+        with self._lock:
+            session = self._current_session
+            if session is None or epoch != self._event_epoch:
+                return [], 0, self._event_epoch
+            patches, new_seq, _ = session.events.since(seq, session.events.epoch)
+            return patches, new_seq, self._event_epoch
+
+    def _event_log(self) -> Optional[EventLog]:
+        with self._lock:
+            session = self._current_session
+            return session.events if session is not None else None
+
+    def _record_event(self, event: dict) -> None:
+        log = self._event_log()
+        if log is not None:
+            log.create(event)
 
     def snapshot(self) -> dict:
         """给页面的完整状态；工作区路径展示为相对启动目录的形式。"""
@@ -193,26 +223,27 @@ class WebSession:
         try:
             self._persist_session(session)
         except Exception as exc:
-            self.buffer.append(f"\n[错误] 会话保存失败：{exc}\n")
+            self._record_event({"type": "error", "text": f"会话保存失败：{exc}"})
             self._sync_session(session)
 
     def _session_payload(self, session: SessionRecord) -> dict:
+        events, _, _ = session.events.snapshot_with_cursor()
         return {
-            "version": 1,
+            "version": 2,
             "session_id": session.session_id,
             "workspace": self._label(session.workspace),
             "title": session.title,
             "created_at": session.created_at.isoformat(),
             "updated_at": session.updated_at.isoformat(),
             "history": session.history or {},
-            "transcript": session.transcript,
+            "events": events,
         }
 
     def _save_index(self) -> None:
         try:
             self._store.save_index(self._index_paths)
         except Exception as exc:
-            self.buffer.append(f"\n[错误] 工作区列表保存失败：{exc}\n")
+            self._record_event({"type": "error", "text": f"工作区列表保存失败：{exc}"})
 
     def _remember_workspace(self, target: Path) -> None:
         rel = self._label(target)
@@ -246,7 +277,7 @@ class WebSession:
                     ]
             self.current = target
             self._current_session = SessionRecord(workspace=target, agent=agent)
-            self.buffer.clear()
+            self._event_epoch += 1
             self._remember_workspace(target)
             self._running = False
             self._bump_state()
@@ -262,8 +293,8 @@ class WebSession:
             if self.current == target:
                 self._finalize_current()
                 self._current_session = None
+                self._event_epoch += 1
                 self.current = None
-                self.buffer.clear()
             self._forget_workspace(target)
             self._store.delete_workspace(self._label(target))
             self._bump_state()
@@ -298,9 +329,7 @@ class WebSession:
             self.current = target
             session.agent = agent
             self._current_session = session
-            self.buffer.clear()
-            if session.transcript:
-                self.buffer.append(session.transcript)
+            self._event_epoch += 1
             self._bump_state()
             return self.snapshot()
 
@@ -343,7 +372,7 @@ class WebSession:
                 self._finalize_current()
                 self.current = target
                 self._current_session = SessionRecord(workspace=target, agent=agent)
-                self.buffer.clear()
+                self._event_epoch += 1
             sessions = self._sessions.get(target, [])
             if session in sessions:
                 sessions.remove(session)
@@ -364,28 +393,38 @@ class WebSession:
             is_command = self._registry.is_command(raw)
             if not is_command:
                 self._ensure_session_for_chat(raw)
-            self.buffer.append(f"\n👤 {raw}\n")
+            self._record_event({"type": "user", "text": raw})
             self._running = True
         self._bump_state()
         threading.Thread(target=self._run_worker, args=(raw,), daemon=True,
                          name="web-run").start()
 
     def _run_worker(self, text: str) -> None:
-        """捕获应用输出并在结束时复位运行状态；异常也以输出行呈现。"""
+        """执行命令或一轮 agent，并在结束时复位运行状态。"""
         try:
-            with capture_output(self.buffer):
-                guard = self.mode_guard
-                handled = guard is not None and self._registry.check_command(text, guard)
-                if not handled:
-                    self._run_agent(text)
+            guard = self.mode_guard
+            output = (
+                self._registry.check_command(text, guard)
+                if guard is not None else None
+            )
+            if output is None:
+                self._run_agent(text)
+            elif output:
+                self._record_event({
+                    "type": "command",
+                    "text": output.rstrip("\n"),
+                })
         except Exception as exc:
-            self.buffer.append(f"\n[错误] {exc}\n")
+            self._record_event({"type": "error", "text": f"[错误] {exc}"})
         finally:
             with self._lock:
                 try:
                     self._sync_current()
                 except Exception as exc:
-                    self.buffer.append(f"\n[错误] 会话同步失败：{exc}\n")
+                    self._record_event({
+                        "type": "error",
+                        "text": f"会话同步失败：{exc}",
+                    })
                 self._save_current()
                 self._running = False
             self._bump_state()
@@ -394,16 +433,109 @@ class WebSession:
         agent = self.agent
         if agent is None:
             raise RuntimeError("没有可用的 agent，请重新选择工作区")
+        log = self._event_log()
+        last_type = None
+        block_id = None
+        current_step = None
+        tool_events: dict[str, str] = {}
+        error_recorded = False
+
         for event in agent.stream_run(text):
+            data = event.data
+            step = data.get("step")
+            if step is not None and step != current_step:
+                current_step = step
+                last_type = None
+                block_id = None
+
             if event.type == StreamEventType.THINKING:
-                print(f"\n🧠 {event.data.get('text', '')}", end="", flush=True)
+                if log is not None:
+                    if last_type != "thinking":
+                        block_id = log.create(
+                            {"type": "thinking", "step": step, "text": ""}
+                        )["id"]
+                        last_type = "thinking"
+                    log.append_text(block_id, data.get("text", ""))
             elif event.type == StreamEventType.LLM_CHUNK:
-                print(event.data.get("text", ""), end="", flush=True)
+                if log is not None:
+                    if last_type != "assistant":
+                        block_id = log.create(
+                            {"type": "assistant", "step": step, "text": ""}
+                        )["id"]
+                        last_type = "assistant"
+                    log.append_text(block_id, data.get("text", ""))
+            elif event.type == StreamEventType.TOOL_CALL_START:
+                if log is not None:
+                    created = log.create({
+                        "type": "tool",
+                        "step": step,
+                        "tool_call_id": data.get("tool_call_id", ""),
+                        "name": data.get("tool_name", ""),
+                        "args": data.get("args", {}),
+                        "result": "",
+                        "done": False,
+                    })
+                    tool_events[str(data.get("tool_call_id", ""))] = created["id"]
+                    last_type = "tool"
+                    block_id = None
+            elif event.type == StreamEventType.TOOL_CALL_FINISH:
+                if log is not None:
+                    key = str(data.get("tool_call_id", ""))
+                    fields = {
+                        "result": data.get("result", ""),
+                        "done": True,
+                    }
+                    event_id = tool_events.get(key)
+                    if event_id is None:
+                        log.create({
+                            "type": "tool",
+                            "step": step,
+                            "tool_call_id": key,
+                            "name": data.get("tool_name", ""),
+                            "args": {},
+                            **fields,
+                        })
+                    else:
+                        log.update(event_id, fields)
+                    last_type = "tool"
+                    block_id = None
+            elif event.type == StreamEventType.ERROR:
+                if log is not None and not error_recorded:
+                    log.create({
+                        "type": "error",
+                        "step": step,
+                        "text": data.get("text", ""),
+                    })
+                    error_recorded = True
+                last_type = "error"
+                block_id = None
             elif event.type == StreamEventType.AGENT_FINISH:
-                status = event.data.get("status", "")
-                if status != "success":
-                    print(f"\n{event.data.get('final_text', '')}")
-        print()
+                status = data.get("status", "")
+                final_text = data.get("final_text", "")
+                if log is not None:
+                    self._record_finish(
+                        log, status, final_text, step, error_recorded
+                    )
+
+    @staticmethod
+    def _record_finish(log: EventLog, status: str, final_text: str,
+                       step, error_recorded: bool) -> None:
+        if status == "error":
+            if not error_recorded and final_text:
+                log.create({"type": "error", "step": step, "text": final_text})
+            return
+        if status not in ("budget", "max_steps"):
+            return
+        if final_text.startswith("[已达到最大步数"):
+            log.create({"type": "notice", "text": final_text})
+            return
+        if final_text:
+            log.create({"type": "assistant", "step": step, "text": final_text})
+        notice = (
+            "token 预算已用尽，本轮结束"
+            if status == "budget" else "已达步数上限，本轮结束"
+        )
+        log.create({"type": "notice", "text": notice})
 
     # ---------------- 会话内部辅助 ----------------
     def _ensure_session_for_chat(self, text: str) -> None:
@@ -428,7 +560,6 @@ class WebSession:
         self._sync_session(session)
 
     def _sync_session(self, session: SessionRecord) -> None:
-        session.transcript = self.buffer.snapshot()
         history = getattr(session.agent, "history_manager", None)
         if history is not None:
             session.history = history.to_dict()
@@ -452,8 +583,7 @@ class WebSession:
         if finalize is None:
             return
         try:
-            with suppress_output():
-                finalize()
+            finalize()
         except Exception:
             # trace 收尾失败不影响切换会话。
             pass
@@ -484,26 +614,34 @@ class WebSession:
         session.write_roots = [root.display_path for root in guard.approved_write_roots]
 
     def _load_session_data(self, session: SessionRecord, target: Path) -> dict:
-        """按需从磁盘装入完整记录；损坏时标记并拒绝。"""
+        """按需从磁盘装入完整记录；损坏或旧格式时标记并拒绝。"""
         try:
             data = self._store.load(self._label(target), session.session_id or "")
         except SessionCorrupt as exc:
             self._mark_corrupt(session)
             raise WorkspaceError("该会话文件损坏，无法打开") from exc
         history = data.get("history")
-        transcript = data.get("transcript")
-        if transcript is None:
-            transcript = ""
-        if not isinstance(history, dict) or not isinstance(transcript, str):
+        events = data.get("events")
+        if (
+            data.get("version") != 2
+            or not isinstance(history, dict)
+            or not isinstance(events, list)
+            or not all(
+                isinstance(event, dict)
+                and isinstance(event.get("id"), str)
+                and isinstance(event.get("type"), str)
+                for event in events
+            )
+        ):
             self._mark_corrupt(session)
             raise WorkspaceError("该会话文件损坏，无法打开")
         try:
             HistoryManager().load_from_dict(history)
+            session.events.load(events)
         except Exception as exc:
             self._mark_corrupt(session)
             raise WorkspaceError("该会话文件损坏，无法打开") from exc
         session.history = history
-        session.transcript = transcript
         session.created_at = (
             _parse_datetime(data.get("created_at")) or session.created_at
         )
@@ -579,11 +717,10 @@ class WebSession:
         raise WorkspaceError(f"该工作区不在列表中: {raw}")
 
     def _build_agent(self, target: Path):
-        """构造 agent；注册提示之类的打印在终端与浏览器都不出现。"""
+        """构造 agent；运行期输出由进程级静默流统一丢弃。"""
         builder = self._agent_builder or _default_builder()
         try:
-            with suppress_output():
-                return builder(target, self._new_approval_handler())
+            return builder(target, self._new_approval_handler())
         except Exception as exc:
             raise AgentBuildError(
                 f"无法在工作区 {self._label(target)} 初始化 agent: {exc}"

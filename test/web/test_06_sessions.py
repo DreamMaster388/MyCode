@@ -41,7 +41,11 @@ class RecordingAgent:
         if self.gate is not None:
             self.gate.wait(timeout=5)
         yield StreamEvent.create(
-            StreamEventType.AGENT_FINISH, "Fake", status="success", final_text=reply
+            StreamEventType.LLM_CHUNK, "Fake", text=reply, step=1,
+        )
+        yield StreamEvent.create(
+            StreamEventType.AGENT_FINISH, "Fake", status="success",
+            final_text=reply, step=1,
         )
 
 
@@ -113,10 +117,10 @@ def test_select_workspace_starts_empty_draft(session):
     assert sessions_of(state) == []
     assert state["current_session"] is None
     assert state["draft"] is True
-    assert session.output_text() == ""
+    assert session.event_snapshot()[0] == []
 
 
-def test_first_chat_creates_session_with_title_and_transcript(session):
+def test_first_chat_creates_session_with_title_and_events(session):
     client = make_client(session)
     select(client)
     send(client, session, "修复登录问题")
@@ -126,8 +130,11 @@ def test_first_chat_creates_session_with_title_and_transcript(session):
     assert [item["title"] for item in items] == ["修复登录问题"]
     assert state["current_session"]["id"] == items[0]["id"]
     assert state["draft"] is False
-    assert "👤 修复登录问题" in session.output_text()
-    assert "回答：修复登录问题" in session.output_text()
+    events = session.event_snapshot()[0]
+    assert any(event["type"] == "user" and event["text"] == "修复登录问题"
+               for event in events)
+    assert any(event["type"] == "assistant" and event["text"] == "回答：修复登录问题"
+               for event in events)
 
 
 def test_long_title_is_truncated_and_whitespace_collapsed(session):
@@ -139,22 +146,33 @@ def test_long_title_is_truncated_and_whitespace_collapsed(session):
     assert title == "长" * 30 + "…"
 
 
+def _event_text(session, event_type):
+    return "\n".join(
+        event.get("text", "")
+        for event in session.event_snapshot()[0]
+        if event["type"] == event_type
+    )
+
+
 def test_command_does_not_create_session_and_merges_into_first_chat(session):
     client = make_client(session)
     select(client)
     send(client, session, "/mode 乱写")
 
     assert sessions_of(current_state(client)) == []
-    assert "未知的参数" in session.output_text()
+    assert "未知的参数" in _event_text(session, "command")
 
     send(client, session, "开始")
     state = current_state(client)
     assert len(sessions_of(state)) == 1
-    assert "未知的参数" in session.output_text()
-    assert "👤 开始" in session.output_text()
+    assert "未知的参数" in _event_text(session, "command")
+    assert any(
+        event["type"] == "user" and event["text"] == "开始"
+        for event in session.event_snapshot()[0]
+    )
 
 
-def test_open_session_restores_history_transcript_and_continues(session, builder):
+def test_open_session_restores_history_events_and_continues(session, builder):
     client = make_client(session)
     select(client)
     send(client, session, "第一轮")
@@ -170,13 +188,17 @@ def test_open_session_restores_history_transcript_and_continues(session, builder
     roles = [message.role for message in opened_agent.history_manager.get_history()]
     assert roles == ["user", "assistant"]
     assert opened_agent.history_manager.get_history()[0].content == "第一轮"
-    assert "回答：第一轮" in session.output_text()
+    events = session.event_snapshot()[0]
+    assert any(event["type"] == "assistant" and event["text"] == "回答：第一轮"
+               for event in events)
 
     send(client, session, "第二轮")
     history = builder.built[-1].history_manager.get_history()
     assert [message.content for message in history[-2:]] == ["第二轮", "回答：第二轮"]
     assert len(history) == 4
-    assert "👤 第二轮" in session.output_text()
+    events = session.event_snapshot()[0]
+    assert any(event["type"] == "user" and event["text"] == "第二轮"
+               for event in events)
 
 
 def test_open_session_switches_workspace(session):
@@ -279,5 +301,5 @@ def test_opening_session_pushes_new_snapshot(session):
         return first, frames
 
     first, frames = asyncio.run(drive())
-    assert '"buffer": ""' in first
+    assert '"events": []' in first
     assert any("回答：一" in frame for frame in frames)

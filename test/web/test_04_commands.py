@@ -70,13 +70,25 @@ def run_command(client, text, session):
     while session.running:
         assert time.time() < deadline
         time.sleep(0.01)
-    return session.output_text()
+    events, _, _ = session.event_snapshot()
+    return "\n".join(
+        event.get("text", "")
+        for event in events
+        if event["type"] in ("command", "error")
+    )
 
 
 def test_mode_command_switches_guard_mode(root, builder, client):
     session = client.app.state.session
     run_command(client, "/mode plan", session)
     assert builder.last.guard.mode is AgentMode.PLAN
+    assert builder.last.runs == []
+
+
+def test_mode_success_reports_confirmation(root, builder, client):
+    session = client.app.state.session
+    output = run_command(client, "/mode plan", session)
+    assert "plan" in output
     assert builder.last.runs == []
 
 
