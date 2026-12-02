@@ -1,4 +1,5 @@
 """07 会话持久化：适配器 seam 与重启恢复的 HTTP 契约。"""
+import json
 import shutil
 from datetime import datetime
 
@@ -220,3 +221,90 @@ def test_readding_restored_missing_workspace_loads_existing_sessions(root):
     state = client.post("/api/workspaces", json={"path": "proj"}).json()
     items = state["sessions"][str(root / "proj")]
     assert [item["title"] for item in items] == ["保留"]
+
+
+def _session_path(root, workspace, session_id):
+    return SessionStore(root).workspace_dir(workspace) / f"{session_id}.json"
+
+
+def _write_session(path, mutate):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    mutate(data)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def test_structural_corruption_is_rejected_without_moving_current(root):
+    (root / "other").mkdir()
+    first = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(first)
+    select(client)
+    send(client, first, "第一轮")
+    session_id = sessions_of(current_state(client))[0]["id"]
+    first.shutdown()
+    path = _session_path(root, "proj", session_id)
+    _write_session(path, lambda data: data["history"].update(next_id="not-a-number"))
+
+    restarted = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(restarted)
+    assert client.post("/api/workspaces", json={"path": "other"}).status_code == 200
+
+    resp = client.post(
+        "/api/sessions/open",
+        json={"workspace": "proj", "session_id": session_id},
+    )
+    assert resp.status_code == 400
+    assert "损坏" in resp.json()["detail"]
+
+    state = current_state(client)
+    assert state["current"] == "other"
+    assert state["draft"] is True
+    assert state["sessions"][str(root / "proj")][0]["unopenable"] is True
+
+    send(client, restarted, "污染")
+    state = current_state(client)
+    assert state["current"] == "other"
+    assert [item["title"] for item in state["sessions"][str(root / "proj")]] == ["第一轮"]
+    assert [item["title"] for item in state["sessions"][str(root / "other")]] == ["污染"]
+
+
+def test_non_dict_history_is_treated_as_corrupt(root):
+    first = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(first)
+    select(client)
+    send(client, first, "第一轮")
+    session_id = sessions_of(current_state(client))[0]["id"]
+    first.shutdown()
+    path = _session_path(root, "proj", session_id)
+    _write_session(path, lambda data: data.update(history=[]))
+
+    restarted = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(restarted)
+    resp = client.post(
+        "/api/sessions/open",
+        json={"workspace": "proj", "session_id": session_id},
+    )
+    assert resp.status_code == 400
+    state = current_state(client)
+    assert state["sessions"][str(root / "proj")][0]["unopenable"] is True
+
+
+def test_timezone_updated_at_does_not_break_state(root):
+    first = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(first)
+    select(client)
+    send(client, first, "A")
+    first_id = sessions_of(current_state(client))[0]["id"]
+    select(client)
+    send(client, first, "B")
+    second_id = sessions_of(current_state(client))[0]["id"]
+    first.shutdown()
+
+    _write_session(
+        _session_path(root, "proj", first_id),
+        lambda data: data.update(updated_at="2026-12-02T14:00:01+08:00"),
+    )
+
+    restarted = WebSession(root, BindConfig(), agent_builder=Builder())
+    state = make_client(restarted).get("/api/state").json()
+    assert {item["id"] for item in state["sessions"][str(root / "proj")]} == {first_id, second_id}
+    assert restarted.snapshot()["workspaces"] == ["proj"]

@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 
 from ..cli.builtin import AllowCommand, ModeCommand
 from ..cli.registry import CommandRegistry
+from ..context.history import HistoryManager
 from ..core.approval import ApprovalHandler
 from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
@@ -281,11 +282,20 @@ class WebSession:
                 data = self._load_session_data(session, target)
                 session.title = str(data.get("title") or session.title)
             agent = self._build_agent(target)
+            try:
+                if session.history:
+                    agent.history_manager.load_from_dict(session.history)
+                self._apply_runtime_state(session, agent)
+            except WorkspaceError:
+                self._finalize_agent(agent)
+                raise
+            except Exception as exc:
+                self._finalize_agent(agent)
+                session.unopenable = True
+                self._bump_state()
+                raise WorkspaceError("该会话文件损坏，无法打开") from exc
             self._finalize_current()
             self.current = target
-            if session.history:
-                agent.history_manager.load_from_dict(session.history)
-            self._apply_runtime_state(session, agent)
             session.agent = agent
             self._current_session = session
             self.buffer.clear()
@@ -433,15 +443,24 @@ class WebSession:
         agent = session.agent
         if agent is None:
             return
-        finalize = getattr(agent, "finalize_trace", None)
-        if finalize is not None:
-            try:
-                with suppress_output():
-                    finalize()
-            except Exception:
-                # trace 收尾失败不影响切换会话。
-                pass
+        self._finalize_agent(agent)
         session.agent = None
+
+    @staticmethod
+    def _finalize_agent(agent) -> None:
+        finalize = getattr(agent, "finalize_trace", None)
+        if finalize is None:
+            return
+        try:
+            with suppress_output():
+                finalize()
+        except Exception:
+            # trace 收尾失败不影响切换会话。
+            pass
+
+    def _mark_corrupt(self, session: SessionRecord) -> None:
+        session.unopenable = True
+        self._bump_state()
 
     def _apply_runtime_state(self, session: SessionRecord, agent) -> None:
         """把会话记住的模式与批准目录装回新 agent。"""
@@ -469,12 +488,22 @@ class WebSession:
         try:
             data = self._store.load(self._label(target), session.session_id or "")
         except SessionCorrupt as exc:
-            session.unopenable = True
-            self._bump_state()
+            self._mark_corrupt(session)
             raise WorkspaceError("该会话文件损坏，无法打开") from exc
         history = data.get("history")
-        session.history = history if isinstance(history, dict) else {}
-        session.transcript = str(data.get("transcript") or "")
+        transcript = data.get("transcript")
+        if transcript is None:
+            transcript = ""
+        if not isinstance(history, dict) or not isinstance(transcript, str):
+            self._mark_corrupt(session)
+            raise WorkspaceError("该会话文件损坏，无法打开")
+        try:
+            HistoryManager().load_from_dict(history)
+        except Exception as exc:
+            self._mark_corrupt(session)
+            raise WorkspaceError("该会话文件损坏，无法打开") from exc
+        session.history = history
+        session.transcript = transcript
         session.created_at = (
             _parse_datetime(data.get("created_at")) or session.created_at
         )
@@ -590,9 +619,12 @@ def _parse_datetime(value) -> Optional[datetime]:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value))
+        parsed = datetime.fromisoformat(str(value))
     except (TypeError, ValueError):
         return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
 
 
 def _make_title(text: str) -> str:
