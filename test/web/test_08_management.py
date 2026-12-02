@@ -91,7 +91,7 @@ def test_delete_session_removes_disk_and_current_returns_to_draft(root):
     assert sessions_of(state) == []
     assert state["current_session"] is None
     assert state["draft"] is True
-    assert session.output_text() == ""
+    assert session.event_snapshot()[0] == []
 
 
 def test_corrupt_session_can_be_deleted(root):
@@ -161,7 +161,7 @@ def test_running_blocks_rename_and_delete(root):
     thread.join(timeout=5)
 
 
-def test_rename_after_restart_keeps_history_and_transcript(root):
+def test_rename_after_restart_keeps_history_and_events(root):
     session, client, session_id = create_session(root, "第一轮")
     session.shutdown()
 
@@ -183,4 +183,6 @@ def test_rename_after_restart_keeps_history_and_transcript(root):
     assert resp.status_code == 200
     history = third.agent.history_manager.get_history()
     assert [message.content for message in history] == ["第一轮", "回答：第一轮"]
-    assert "回答：第一轮" in third.output_text()
+    events = third.event_snapshot()[0]
+    assert any(event["type"] == "assistant" and event["text"] == "回答：第一轮"
+               for event in events)

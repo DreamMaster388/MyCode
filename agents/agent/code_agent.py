@@ -170,10 +170,16 @@ class CodeAgent(Agent):
                 ):
                     if chunk.type == LLMStreamChunkType.THINKING:
                         reasoning_parts.append(chunk.text)
-                        yield StreamEvent.create(StreamEventType.THINKING, self.name, text=chunk.text)
+                        yield StreamEvent.create(
+                            StreamEventType.THINKING, self.name,
+                            text=chunk.text, step=step,
+                        )
                     elif chunk.type == LLMStreamChunkType.CONTENT:
                         content_parts.append(chunk.text)
-                        yield StreamEvent.create(StreamEventType.LLM_CHUNK, self.name, text=chunk.text)
+                        yield StreamEvent.create(
+                            StreamEventType.LLM_CHUNK, self.name,
+                            text=chunk.text, step=step,
+                        )
                     elif chunk.type == LLMStreamChunkType.DONE:
                         final_calls = chunk.tool_calls or []
                         usage = chunk.usage or {}
@@ -181,6 +187,10 @@ class CodeAgent(Agent):
                 self._usage_tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
                 status = "error"
+                yield StreamEvent.create(
+                    StreamEventType.ERROR, self.name,
+                    text=final_text, step=step,
+                )
                 break
 
             content = "".join(content_parts)
@@ -225,6 +235,11 @@ class CodeAgent(Agent):
                 except Exception as e:
                     arg = {}
                     result = f"[出错] 工具参数格式错误: {e}"
+                    yield StreamEvent.create(
+                        StreamEventType.TOOL_CALL_START, self.name,
+                        tool_call_id=tool_call_id, tool_name=tool_name,
+                        args=arg, step=step,
+                    )
                     self._log("tool_call", {
                         "tool_name": tool_name,
                         "tool_call_id": tool_call_id,
@@ -235,27 +250,32 @@ class CodeAgent(Agent):
                         "tool_call_id": tool_call_id,
                         "result": result
                     }, step=step, run=run_index)
+                    yield StreamEvent.create(
+                        StreamEventType.TOOL_CALL_FINISH, self.name,
+                        tool_call_id=tool_call_id, tool_name=tool_name,
+                        result=result, step=step,
+                    )
                     self._record_llm_message(
                         {"role": "tool", "tool_call_id": tool_call_id, "content": result}
                     )
                     continue
 
+                yield StreamEvent.create(
+                    StreamEventType.TOOL_CALL_START, self.name,
+                    tool_call_id=tool_call_id, tool_name=tool_name,
+                    args=arg, step=step,
+                )
                 self._log("tool_call",{
                     "tool_name": tool_name,
                     "tool_call_id": tool_call_id,
                     "args": arg
                 }, step=step, run=run_index)
-                print(f"Executing tool: {tool_name}")
                 result = self._execute_tool_call(tool_name, arg)
-                tool = self.tool_registry.get_tool(tool_name)
-                if tool is not None:
-                    print(tool.brief(result))
-                else:
-                    # 未知工具名（模型臆造/大小写不符）：结果里已是可读错误，安全打印摘要
-                    preview = "\n".join(result.splitlines()[:5])
-                    print(f"==== {tool_name} tool call result ====\n{preview}\n"
-                          f"==== end {tool_name} tool call result ====")
-                print('\n')
+                yield StreamEvent.create(
+                    StreamEventType.TOOL_CALL_FINISH, self.name,
+                    tool_call_id=tool_call_id, tool_name=tool_name,
+                    result=result, step=step,
+                )
                 self._log("tool_result", {
                     "tool_name": tool_name,
                     "tool_call_id": tool_call_id,
@@ -306,7 +326,8 @@ class CodeAgent(Agent):
             StreamEventType.AGENT_FINISH,
             self.name,
             final_text=final_text,
-            status=status
+            status=status,
+            step=step,
         )
 
     # -------------------- 终止兜底（修复残渣 bug） --------------------

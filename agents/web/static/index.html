@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MyCode</title>
+<link rel="stylesheet" href="/static/vendor/vs2015.min.css">
 <style>
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -38,7 +39,21 @@
   #ws-add:disabled { color: #aaa; cursor: not-allowed; }
   .hint { color: #777; font-size: 12px; margin: 0; line-height: 1.5; }
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #output { flex: 1; overflow: auto; margin: 0; padding: 14px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.55; background: #fdfdfd; }
+  #conversation { flex: 1; overflow: auto; padding: 14px; background: #fdfdfd; }
+  .event { margin: 0 0 12px; }
+  .event-label { font-size: 12px; color: #777; margin-bottom: 3px; }
+  .event-text { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.55; }
+  .event.user .event-text { font-weight: 600; }
+  .event.thinking .event-text { color: #666; font-style: italic; }
+  .event.tool details { border: 1px solid #e2e2e2; border-radius: 6px; padding: 8px 10px; background: #fff; }
+  .event.tool summary { color: #555; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .event.tool pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f7f7f7; padding: 6px; border-radius: 4px; }
+  .event.thinking summary { color: #777; font-size: 12px; cursor: pointer; }
+  .event.thinking[open] summary { margin-bottom: 4px; }
+  .event.command .event-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .event.error .event-label, .event.error .event-text { color: #c0392b; }
+  .event.notice .event-text { color: #a06000; }
+  .step-divider { border-top: 1px dashed #ddd; margin: 16px 0 12px; }
   #composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e2e2e2; }
   #input { flex: 1; height: 70px; resize: none; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
   #input:disabled { background: #f3f3f3; }
@@ -64,6 +79,88 @@
   .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 14px 14px; }
   .confirm-actions button { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 5px 14px; font: inherit; cursor: pointer; }
   #confirm-ok { border-color: #c0392b; background: #c0392b; color: #fff; }
+  /* VS Code Dark+ */
+  body { background: #1e1e1e; color: #d4d4d4; }
+  aside { background: #252526; border-right-color: #3c3c3c; }
+  aside h1 { color: #cccccc; }
+  .ws-row { background: #2d2d30; border-color: #3c3c3c; }
+  .ws-row.active { background: #094771; border-color: #0e639c; }
+  .ws-name { color: #d4d4d4; }
+  .ws-del { color: #9da0a6; }
+  .ws-del:hover { color: #f48771; }
+  .ws-del:disabled, .ws-add-mini:disabled, .session-name:disabled, .session-edit:disabled, .session-del:disabled { color: #5a5a5a; }
+  .ws-add-mini { color: #4daafc; }
+  .ws-add-mini:hover { color: #75beff; }
+  .sessions { border-left-color: #3c3c3c; }
+  .session-name { color: #cccccc; }
+  .session-name:hover { background: #2a2d2e; }
+  .session-row.active .session-name { background: #094771; }
+  .session-time { color: #8a8a8a; }
+  .session-edit, .session-del { color: #9da0a6; }
+  .session-edit:hover { color: #4daafc; }
+  .session-del:hover { color: #f48771; }
+  .session-rename { background: #1e1e1e; color: #d4d4d4; border-color: #0e639c; }
+  .sessions-hint, .hint { color: #9da0a6; }
+  #ws-add { background: #2d2d30; border-color: #5a5a5a; color: #d4d4d4; }
+  #ws-add:disabled { color: #5a5a5a; }
+  main { background: #1e1e1e; position: relative; }
+  #conversation, #composer { width: 100%; max-width: 980px; margin: 0 auto; }
+  #conversation { background: #1e1e1e; }
+  .event-label { color: #9da0a6; }
+  .event-text { color: #d4d4d4; }
+  .event.thinking .event-text { color: #a0a0a0; }
+  .event.thinking summary { color: #9da0a6; }
+  .event.tool details { background: #252526; border-color: #3c3c3c; }
+  .event.tool summary { color: #c8c8c8; }
+  .event.tool pre { background: #1e1e1e; color: #d4d4d4; }
+  .event.command .event-text { color: #c8c8c8; }
+  .event.error .event-label, .event.error .event-text { color: #f48771; }
+  .event.notice .event-text { color: #d7ba7d; }
+  .step-divider { border-top-color: #3c3c3c; }
+  #composer { border-top-color: #3c3c3c; }
+  #input { background: #1e1e1e; color: #d4d4d4; border-color: #3c3c3c; }
+  #input:disabled { background: #2d2d30; color: #8a8a8a; }
+  #send { background: #0e639c; border-color: #0e639c; }
+  #send:hover { background: #1177bb; }
+  #send:disabled { background: #3c3c3c; border-color: #3c3c3c; color: #8a8a8a; }
+  #modal, #confirm { background: rgba(0,0,0,.6); }
+  .modal { background: #252526; color: #d4d4d4; }
+  .modal-head { border-bottom-color: #3c3c3c; }
+  .modal-head h2 { color: #d4d4d4; }
+  .modal-head button { background: #2d2d30; border-color: #3c3c3c; color: #d4d4d4; }
+  #tree-root { border-bottom-color: #3c3c3c; }
+  .node-name { color: #d4d4d4; }
+  .node-name:hover { background: #2a2d2e; }
+  .kids { border-left-color: #3c3c3c; }
+  .caret { color: #9da0a6; }
+  .tag { color: #9da0a6; border-color: #3c3c3c; }
+  .tag.warn { color: #d7ba7d; border-color: #5a4a2a; }
+  .confirm-text { color: #d4d4d4; }
+  .confirm-actions button { background: #2d2d30; border-color: #3c3c3c; color: #d4d4d4; }
+  #confirm-ok { background: #a1260d; border-color: #a1260d; color: #fff; }
+  .event-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .copy-btn { border: 1px solid #3c3c3c; background: #2d2d30; color: #9da0a6; border-radius: 4px; padding: 1px 8px; font: inherit; font-size: 11px; cursor: pointer; }
+  .copy-btn:hover { color: #d4d4d4; }
+  #to-bottom { position: absolute; right: 24px; bottom: 96px; border: 1px solid #0e639c; background: #0e639c; color: #fff; border-radius: 16px; padding: 5px 14px; font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  #to-bottom[hidden] { display: none; }
+  .event-text.markdown { white-space: normal; }
+  .event-text.markdown p { margin: 0 0 8px; }
+  .event-text.markdown h1, .event-text.markdown h2, .event-text.markdown h3, .event-text.markdown h4 { color: #e8e8e8; margin: 14px 0 6px; }
+  .event-text.markdown h1 { font-size: 18px; }
+  .event-text.markdown h2 { font-size: 16px; }
+  .event-text.markdown h3, .event-text.markdown h4 { font-size: 14px; }
+  .event-text.markdown ul, .event-text.markdown ol { margin: 6px 0; padding-left: 22px; }
+  .event-text.markdown blockquote { margin: 8px 0; padding-left: 10px; border-left: 3px solid #3c3c3c; color: #a0a0a0; }
+  .event-text.markdown a { color: #4daafc; }
+  .event-text.markdown code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #2d2d30; padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+  .event-text.markdown pre { background: #252526; border: 1px solid #3c3c3c; border-radius: 6px; padding: 10px; overflow: auto; }
+  .event-text.markdown pre code { background: transparent; padding: 0; }
+  .event-text.markdown table { border-collapse: collapse; margin: 8px 0; }
+  .event-text.markdown th, .event-text.markdown td { border: 1px solid #3c3c3c; padding: 4px 8px; }
+  .event-text.markdown hr { border: 0; border-top: 1px solid #3c3c3c; margin: 12px 0; }
+  .code-block { position: relative; }
+  .code-block .copy-code { position: absolute; top: 6px; right: 6px; border: 1px solid #3c3c3c; background: #2d2d30; color: #9da0a6; border-radius: 4px; padding: 1px 6px; font: inherit; font-size: 11px; cursor: pointer; opacity: .7; }
+  .code-block .copy-code:hover { opacity: 1; color: #d4d4d4; }
 </style>
 </head>
 <body>
@@ -75,7 +172,8 @@
   </aside>
 
   <main>
-    <pre id="output"></pre>
+    <div id="conversation"></div>
+    <button id="to-bottom" hidden type="button">回到底部</button>
     <form id="composer">
       <textarea id="input" placeholder="选择工作区后即可输入…" disabled></textarea>
       <button id="send" type="submit" disabled>发送</button>
@@ -104,8 +202,11 @@
     </div>
   </div>
 
+<script src="/static/vendor/marked.min.js"></script>
+<script src="/static/vendor/purify.min.js"></script>
+<script src="/static/vendor/highlight.min.js"></script>
 <script>
-const outputEl = document.getElementById('output');
+const conversationEl = document.getElementById('conversation');
 const inputEl = document.getElementById('input');
 const sendEl = document.getElementById('send');
 const listEl = document.getElementById('ws-list');
@@ -116,15 +217,307 @@ const treeEl = document.getElementById('tree');
 const treeRootEl = document.getElementById('tree-root');
 const confirmEl = document.getElementById('confirm');
 const confirmTextEl = document.getElementById('confirm-text');
+const toBottomEl = document.getElementById('to-bottom');
 let lastState = null;
+let lastStep = null;
+let replaying = false;
+const eventNodes = new Map();
 
 function setStatus(text) { statusEl.textContent = text; }
 
-function scrollBottom() { outputEl.scrollTop = outputEl.scrollHeight; }
+function nearBottom() {
+  return conversationEl.scrollHeight - conversationEl.scrollTop - conversationEl.clientHeight < 48;
+}
+
+function scrollBottom(force = false) {
+  if (force || nearBottom()) {
+    conversationEl.scrollTop = conversationEl.scrollHeight;
+    toBottomEl.hidden = true;
+    toBottomEl.textContent = '回到底部';
+  }
+}
+
+function markNewBelow() {
+  toBottomEl.textContent = '有新消息 ↓';
+  toBottomEl.hidden = false;
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text || '');
+  } catch (err) {
+    const area = document.createElement('textarea');
+    area.value = text || '';
+    document.body.append(area);
+    area.select();
+    try { document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+    area.remove();
+  }
+  if (button) {
+    const old = button.textContent;
+    button.textContent = '已复制';
+    setTimeout(() => { button.textContent = old; }, 1200);
+  }
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+if (window.marked) {
+  const renderer = new marked.Renderer();
+  renderer.html = () => '';
+  renderer.code = ({ text, lang }) => {
+    let html;
+    try {
+      if (window.hljs) {
+        html = lang && hljs.getLanguage(lang)
+          ? hljs.highlight(text, { language: lang }).value
+          : hljs.highlightAuto(text).value;
+      } else {
+        html = escapeHtml(text);
+      }
+    } catch (e) {
+      html = escapeHtml(text);
+    }
+    const className = lang ? ` language-${escapeHtml(lang)}` : '';
+    return `<pre><code class="hljs${className}">${html}</code></pre>`;
+  };
+  marked.use({ renderer, gfm: true, breaks: false });
+}
+
+function enhanceCodeBlocks(container) {
+  container.querySelectorAll('pre').forEach((pre) => {
+    if (pre.parentElement && pre.parentElement.classList.contains('code-block')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'code-block';
+    pre.replaceWith(wrap);
+    wrap.append(pre);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy-code';
+    button.textContent = '复制';
+    button.onclick = () => copyText(pre.textContent, button);
+    wrap.append(button);
+  });
+}
+
+function renderMarkdownInto(body) {
+  if (!body || body.dataset.rendered === '1') return;
+  const raw = body.textContent;
+  body._rawText = raw;
+  if (!window.marked || !window.DOMPurify) {
+    body.dataset.rendered = '1';
+    return;
+  }
+  try {
+    body.innerHTML = DOMPurify.sanitize(marked.parse(raw), {
+      USE_PROFILES: { html: true },
+    });
+  } catch (e) {
+    body.textContent = raw;
+  }
+  body.dataset.rendered = '1';
+  body.classList.add('markdown');
+  enhanceCodeBlocks(body);
+}
+
+function renderAssistantNodes(exceptId) {
+  eventNodes.forEach((node, id) => {
+    if (id === exceptId || !node.classList.contains('assistant')) return;
+    const body = node.querySelector('.event-text');
+    if (body) renderMarkdownInto(body);
+  });
+}
+
+function truncate(text, limit = 120) {
+  if (!text) return '';
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+function toolSummary(event) {
+  const name = String(event.name || '').toLowerCase();
+  const args = event.args || {};
+  let key = '';
+  if (name === 'bash') key = args.command || '';
+  else if (name === 'grep') key = [args.pattern, args.path].filter(Boolean).join('  ');
+  else if (name === 'glob') key = args.pattern || '';
+  else if (['read', 'write', 'edit'].includes(name)) key = args.path || '';
+  if (!key) {
+    try { key = JSON.stringify(args); } catch (e) { key = ''; }
+  }
+  return truncate(`工具 · ${event.name || ''}${key ? ` · ${key}` : ''}`);
+}
+
+function eventLabel(event) {
+  switch (event.type) {
+    case 'user': return '你';
+    case 'assistant': return '助手';
+    case 'command': return '命令输出';
+    case 'error': return '错误';
+    case 'notice': return '提示';
+    default: return event.type || '事件';
+  }
+}
+
+function makeEventNode(event) {
+  const wrap = document.createElement('div');
+  wrap.className = `event ${event.type || 'notice'}`;
+  if (event.id) wrap.dataset.id = event.id;
+
+  if (event.type === 'tool') {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = `${toolSummary(event)}${event.done ? '' : ' · 执行中'}`;
+    details.append(summary);
+    if (event.args && Object.keys(event.args).length) {
+      const args = document.createElement('pre');
+      args.textContent = JSON.stringify(event.args, null, 2);
+      details.append(args);
+    }
+    if (event.result) {
+      const result = document.createElement('pre');
+      result.textContent = event.result;
+      details.append(result);
+    }
+    wrap.append(details);
+    return wrap;
+  }
+
+  if (event.type === 'thinking') {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = '思考';
+    const body = document.createElement('div');
+    body.className = 'event-text';
+    body.textContent = event.text || '';
+    details.append(summary, body);
+    wrap.append(details);
+    return wrap;
+  }
+
+  const label = document.createElement('div');
+  label.className = 'event-label';
+  label.textContent = eventLabel(event);
+  const body = document.createElement('div');
+  body.className = 'event-text';
+  body.textContent = event.text || '';
+  if (event.type === 'assistant') {
+    const head = document.createElement('div');
+    head.className = 'event-head';
+    head.append(label);
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'copy-btn';
+    copy.textContent = '复制';
+    copy.onclick = () => copyText(body._rawText || body.textContent, copy);
+    head.append(copy);
+    wrap.append(head, body);
+  } else {
+    wrap.append(label, body);
+  }
+  return wrap;
+}
+
+function markThinkingDone() {
+  eventNodes.forEach((node) => {
+    if (!node.classList.contains('thinking')) return;
+    const summary = node.querySelector('summary');
+    if (summary) summary.textContent = '思考';
+  });
+}
+
+function markThinkingRunning(node) {
+  if (!node || !node.classList.contains('thinking')) return;
+  const summary = node.querySelector('summary');
+  if (summary) summary.textContent = '思考中…';
+}
+
+function appendEventNode(event) {
+  if (event.step != null && event.step !== lastStep) {
+    const divider = document.createElement('div');
+    divider.className = 'step-divider';
+    conversationEl.append(divider);
+    lastStep = event.step;
+  }
+  const node = makeEventNode(event);
+  conversationEl.append(node);
+  if (event.id) eventNodes.set(event.id, node);
+  if (event.type === 'thinking') {
+    markThinkingDone();
+    markThinkingRunning(node);
+  } else {
+    markThinkingDone();
+  }
+  if (!replaying) {
+    renderAssistantNodes(event.type === 'assistant' ? event.id : null);
+  }
+}
+
+function updateEventNode(event) {
+  const current = eventNodes.get(event.id);
+  if (!current) return;
+  const wasOpen = Boolean(current.querySelector('details')?.open);
+  const node = makeEventNode(event);
+  if (wasOpen) {
+    const details = node.querySelector('details');
+    if (details) details.open = true;
+  }
+  current.replaceWith(node);
+  eventNodes.set(event.id, node);
+  markThinkingDone();
+  renderAssistantNodes(null);
+}
+
+function appendTextToNode(id, text) {
+  const node = eventNodes.get(id);
+  if (!node) return;
+  const body = node.querySelector('.event-text');
+  if (!body) return;
+  if (body.dataset.rendered === '1') {
+    const raw = body._rawText || '';
+    body.textContent = raw;
+    body.classList.remove('markdown');
+    delete body.dataset.rendered;
+    delete body._rawText;
+  }
+  body.textContent += text;
+}
+
+function renderConversation(events, running) {
+  conversationEl.replaceChildren();
+  eventNodes.clear();
+  lastStep = null;
+  replaying = true;
+  (events || []).forEach(appendEventNode);
+  replaying = false;
+  markThinkingDone();
+  const last = events && events.length ? events[events.length - 1] : null;
+  const streamingId = running && last && last.type === 'assistant' ? last.id : null;
+  renderAssistantNodes(streamingId);
+  if (running && last && last.type === 'thinking') {
+    markThinkingRunning(eventNodes.get(last.id));
+  }
+}
+
+function applyPatch(patch) {
+  const stick = nearBottom();
+  if (patch.op === 'create') {
+    appendEventNode(patch.event);
+  } else if (patch.op === 'append') {
+    appendTextToNode(patch.id, patch.text);
+  } else if (patch.op === 'update') {
+    updateEventNode(patch.event);
+  }
+  if (stick) scrollBottom(true); else markNewBelow();
+}
 
 function errorLine(message) {
-  outputEl.textContent += `\n[请求失败] ${message}\n`;
-  scrollBottom();
+  const node = makeEventNode({ type: 'error', text: `[请求失败] ${message}` });
+  conversationEl.append(node);
+  scrollBottom(true);
 }
 
 async function api(path, options = {}) {
@@ -260,7 +653,10 @@ function renderState(state) {
 async function selectWorkspace(path) {
   try {
     const state = await api('/api/workspaces', { method: 'POST', body: JSON.stringify({ path }) });
-    outputEl.textContent = '';
+    conversationEl.replaceChildren();
+    eventNodes.clear();
+    lastStep = null;
+    toBottomEl.hidden = true;
     renderState(state);
     closeModal();
   } catch (err) {
@@ -436,7 +832,7 @@ async function send() {
   } catch (err) {
     errorLine(err.message);
   }
-  scrollBottom();
+  scrollBottom(true);
 }
 
 document.getElementById('composer').addEventListener('submit', (event) => {
@@ -456,18 +852,33 @@ document.getElementById('confirm-ok').onclick = () => settleConfirm(true);
 document.getElementById('confirm-cancel').onclick = () => settleConfirm(false);
 confirmEl.addEventListener('click', (event) => { if (event.target === confirmEl) settleConfirm(false); });
 
+conversationEl.addEventListener('scroll', () => {
+  if (nearBottom()) {
+    toBottomEl.hidden = true;
+    toBottomEl.textContent = '回到底部';
+  } else if (toBottomEl.hidden) {
+    toBottomEl.hidden = false;
+    toBottomEl.textContent = '回到底部';
+  }
+});
+toBottomEl.onclick = () => scrollBottom(true);
+
 const stream = new EventSource('/api/stream');
 stream.addEventListener('snapshot', (event) => {
   const data = JSON.parse(event.data);
-  outputEl.textContent = data.buffer;
+  renderConversation(data.events || [], data.state.running);
   renderState(data.state);
-  scrollBottom();
+  scrollBottom(true);
 });
-stream.addEventListener('text', (event) => {
-  outputEl.textContent += JSON.parse(event.data).text;
-  scrollBottom();
+stream.addEventListener('patch', (event) => applyPatch(JSON.parse(event.data)));
+stream.addEventListener('state', (event) => {
+  const state = JSON.parse(event.data).state;
+  renderState(state);
+  if (!state.running) {
+    markThinkingDone();
+    renderAssistantNodes(null);
+  }
 });
-stream.addEventListener('state', (event) => renderState(JSON.parse(event.data).state));
 
 api('/api/state').then(renderState).catch((err) => errorLine(err.message));
 </script>

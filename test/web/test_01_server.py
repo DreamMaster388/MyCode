@@ -78,8 +78,21 @@ def test_state_reports_bind_and_empty_workspaces(session):
     assert state["port"] == 8000
 
 
-def test_page_requests_do_not_enter_output_stream(session):
+def test_vendor_assets_are_served_locally(session):
+    client = TestClient(create_app(session))
+    for name in (
+        "marked.min.js",
+        "purify.min.js",
+        "highlight.min.js",
+        "vs2015.min.css",
+    ):
+        resp = client.get(f"/static/vendor/{name}")
+        assert resp.status_code == 200
+        assert resp.content
+
+
+def test_page_requests_do_not_create_events(session):
     client = TestClient(create_app(session))
     client.get("/")
     client.get("/api/state")
-    assert session.output_text() == ""
+    assert session.event_snapshot()[0] == []

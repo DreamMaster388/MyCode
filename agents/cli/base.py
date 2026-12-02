@@ -6,5 +6,5 @@ class Command(ABC):
         self.description = description
 
     @abstractmethod
-    def execute_command(self, text):
-        pass
+    def execute_command(self, text, guard=None) -> str:
+        """执行命令并把可展示的输出返回给调用方。"""
