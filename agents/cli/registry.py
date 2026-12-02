@@ -9,6 +9,11 @@ class CommandRegistry:
     def register(self, command: Command):
         self._commands[command.name] = command
 
+    @staticmethod
+    def is_command(text: str) -> bool:
+        """文本是否会按命令处理（含未注册的命令名）。"""
+        return bool(re.fullmatch(r"/\w+(?:\s.*)?", (text or "").strip()))
+
     def check_command(self, text: str, guard: ModeGuard) -> bool:
         pattern = re.compile(r"^/(\w+)(?:\s.*)?$")
         match = pattern.fullmatch(text.strip())

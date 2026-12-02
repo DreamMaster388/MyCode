@@ -14,7 +14,6 @@ def _agent(recall: bool) -> CodeAgent:
             context_recall_enabled=recall,
             trace_enabled=False,
             skills_enabled=False,
-            session_enabled=False,
             subagent_enabled=False,
             todowrite_enabled=False,
             devlog_enabled=False,

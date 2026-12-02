@@ -112,25 +112,10 @@ class ReActAgent(Agent):
             return final_answer
 
         except KeyboardInterrupt:
-            # Ctrl+C 时自动保存
-            print("\n⚠️ 用户中断，自动保存会话...")
-            if self.session_store:
-                try:
-                    filepath = self.save_session("session-interrupted")
-                    print(f"✅ 会话已保存: {filepath}")
-                except Exception as e:
-                    print(f"❌ 保存失败: {e}")
             raise
 
         except Exception as e:
-            # 错误时也尝试保存
             print(f"\n❌ 发生错误: {e}")
-            if self.session_store:
-                try:
-                    filepath = self.save_session("session-error")
-                    print(f"✅ 会话已保存: {filepath}")
-                except Exception as save_error:
-                    print(f"❌ 保存失败: {save_error}")
             raise
 
     def _run_impl(self, input_text: str, session_start_time, **kwargs) -> str:

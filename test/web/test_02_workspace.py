@@ -182,11 +182,14 @@ def test_remove_unknown_workspace_is_rejected(session):
     assert resp.status_code == 400
 
 
-def test_workspace_list_is_memory_only(root, builder):
+def test_workspace_list_is_restored_after_restart(root, builder):
     first = WebSession(root, BindConfig(), agent_builder=builder)
     make_client(first).post("/api/workspaces", json={"path": "sub1"})
     restarted = WebSession(root, BindConfig(), agent_builder=builder)
-    assert restarted.snapshot()["workspaces"] == []
+    state = restarted.snapshot()
+    assert state["workspaces"] == ["sub1"]
+    assert state["current"] is None
+    assert state["current_session"] is None
 
 
 class ExplodingBuilder:

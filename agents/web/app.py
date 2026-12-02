@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .session import AgentBuildError, BusyError, WebSession, WorkspaceError
+from .session import AgentBuildError, BusyError, StorageError, WebSession, WorkspaceError
 from .tree import TreeError, list_directories
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -19,6 +19,17 @@ _POLL_SECONDS = 0.05
 
 class WorkspaceIn(BaseModel):
     path: str
+
+
+class SessionIn(BaseModel):
+    workspace: str
+    session_id: str
+
+
+class SessionRenameIn(BaseModel):
+    workspace: str
+    session_id: str
+    title: str
 
 
 class ChatIn(BaseModel):
@@ -49,6 +60,22 @@ def create_app(session: WebSession) -> FastAPI:
     def remove_workspace(path: str) -> dict:
         return _translate(lambda: session.remove_workspace(path))
 
+    @app.post("/api/sessions/open")
+    def open_session(payload: SessionIn) -> dict:
+        return _translate(lambda: session.open_session(payload.workspace, payload.session_id))
+
+    @app.patch("/api/sessions")
+    def rename_session(payload: SessionRenameIn) -> dict:
+        return _translate(
+            lambda: session.rename_session(
+                payload.workspace, payload.session_id, payload.title
+            )
+        )
+
+    @app.delete("/api/sessions")
+    def delete_session(workspace: str, session_id: str) -> dict:
+        return _translate(lambda: session.delete_session(workspace, session_id))
+
     @app.post("/api/chat", status_code=202)
     def chat(payload: ChatIn) -> dict:
         _translate(lambda: session.submit(payload.text))
@@ -73,7 +100,7 @@ def _translate(action):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except AgentBuildError as exc:
+    except (AgentBuildError, StorageError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
