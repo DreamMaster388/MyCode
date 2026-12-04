@@ -1,4 +1,4 @@
-"""04 输入框内的 /mode、/allow（HTTP 契约 seam）。"""
+"""04 输入框命令：/mode、/allow 按未知命令处理。"""
 import time
 
 import pytest
@@ -10,7 +10,7 @@ from agents.web.session import BindConfig, WebSession
 
 
 class GuardedAgent:
-    """带持久 ModeGuard 的替身：命令会改它，run 会记录调用。"""
+    """带持久 ModeGuard 的替身：用来确认命令不再改状态。"""
 
     def __init__(self, workspace):
         self.guard = ModeGuard(project_root=str(workspace))
@@ -78,47 +78,30 @@ def run_command(client, text, session):
     )
 
 
-def test_mode_command_switches_guard_mode(root, builder, client):
-    session = client.app.state.session
-    run_command(client, "/mode plan", session)
-    assert builder.last.guard.mode is AgentMode.PLAN
-    assert builder.last.runs == []
-
-
-def test_mode_success_reports_confirmation(root, builder, client):
+def test_mode_command_is_unknown_and_does_not_change_mode(root, builder, client):
     session = client.app.state.session
     output = run_command(client, "/mode plan", session)
-    assert "plan" in output
+
+    assert "未知命令" in output
+    assert builder.last.guard.mode is AgentMode.BUILD
     assert builder.last.runs == []
 
 
-def test_invalid_mode_prints_usage_without_running(root, builder, client):
+def test_allow_command_is_unknown_and_does_not_change_permissions(root, builder, client):
     session = client.app.state.session
-    output = run_command(client, "/mode 乱写", session)
-    assert "未知的参数" in output
+    output = run_command(client, "/allow read .", session)
+
+    assert "未知命令" in output
+    assert builder.last.guard.approved_read_roots == set()
+    assert builder.last.guard.approved_write_roots == set()
     assert builder.last.runs == []
 
 
-def test_allow_list_is_shown_in_output(root, builder, client):
+def test_allow_without_arguments_is_unknown(root, builder, client):
     session = client.app.state.session
     output = run_command(client, "/allow", session)
-    assert "批准目录" in output
-    assert builder.last.runs == []
 
-
-def test_allow_read_adds_approved_root_rooted_at_workspace(root, builder, client):
-    session = client.app.state.session
-    workspace = session.current
-    output = run_command(client, "/allow read .", session)
-    assert "已批准" in output
-    assert builder.last.guard.approved_read_roots
-    assert str(workspace) in {root_.display_path for root_ in builder.last.guard.approved_read_roots}
-
-
-def test_allow_rejects_missing_directory(root, builder, client):
-    session = client.app.state.session
-    output = run_command(client, "/allow read does-not-exist", session)
-    assert "目录不存在或不是目录" in output
+    assert "未知命令" in output
     assert builder.last.runs == []
 
 
@@ -127,3 +110,13 @@ def test_unknown_command_is_reported_without_running(root, builder, client):
     output = run_command(client, "/nope", session)
     assert "未知命令" in output
     assert builder.last.runs == []
+
+
+def test_unknown_command_does_not_create_session(root, builder, client):
+    session = client.app.state.session
+    assert session.snapshot()["current_session"] is None
+
+    run_command(client, "/mode plan", session)
+
+    assert session.snapshot()["current_session"] is None
+    assert session.snapshot()["draft"] is True

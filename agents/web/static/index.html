@@ -55,11 +55,37 @@
   .event.notice .event-text { color: #a06000; }
   .step-divider { border-top: 1px dashed #ddd; margin: 16px 0 12px; }
   #composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e2e2e2; }
-  #input { flex: 1; height: 70px; resize: none; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+  .input-wrap { position: relative; flex: 1; display: flex; min-width: 0; }
+  #input { flex: 1; height: 96px; resize: none; font: inherit; padding: 8px 8px 34px; border: 1px solid #ccc; border-radius: 6px; }
   #input:disabled { background: #f3f3f3; }
   #send { padding: 0 18px; border: 1px solid #2f6fd0; border-radius: 6px; background: #2f6fd0; color: #fff; font: inherit; cursor: pointer; }
   #send:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
+  .mode-picker { position: absolute; left: 8px; bottom: 8px; }
+  .mode-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #ccc; background: #fff; color: #333; border-radius: 12px; padding: 2px 9px; font: inherit; font-size: 11px; cursor: pointer; }
+  .mode-btn:disabled { color: #aaa; cursor: not-allowed; }
+  .mode-caret { font-size: 9px; opacity: .8; }
+  .mode-menu { position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 130px; background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.2); z-index: 5; }
+  .mode-menu[hidden] { display: none; }
+  .mode-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: #333; font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .mode-menu button.active { background: #e6efff; }
   #modal[hidden], #confirm[hidden] { display: none; }
+  #permissions { width: 280px; flex: 0 0 280px; border-left: 1px solid #e2e2e2; border-right: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #fbfbfb; overflow: hidden; }
+  #permissions h1 { font-size: 15px; margin: 0; }
+  .perm-section { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+  .perm-head h2 { font-size: 13px; margin: 0; }
+  .perm-add { display: flex; gap: 6px; }
+  .perm-input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px; }
+  .perm-add-btn { border: 1px solid #2f6fd0; background: #2f6fd0; color: #fff; border-radius: 4px; padding: 0 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .perm-add-btn:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
+  .perm-hint { color: #777; font-size: 11px; margin: 0; line-height: 1.4; }
+  .perm-error { color: #c0392b; font-size: 11px; margin: 0; }
+  .perm-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; min-height: 0; }
+  .perm-row { display: flex; align-items: center; gap: 6px; border: 1px solid #e2e2e2; border-radius: 4px; background: #fff; padding: 4px 6px; }
+  .perm-path { flex: 1; min-width: 0; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .perm-del { border: 0; background: transparent; color: #999; cursor: pointer; padding: 0 4px; font-size: 15px; line-height: 1; }
+  .perm-del:hover { color: #c0392b; }
+  .perm-del:disabled { color: #ccc; cursor: not-allowed; }
+  .perm-empty { color: #999; font-size: 11px; padding: 2px 0; }
   #modal, #confirm { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
   #confirm { z-index: 10; }
   .modal { width: min(620px, 92vw); max-height: 78vh; background: #fff; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
@@ -120,6 +146,13 @@
   #composer { border-top-color: #3c3c3c; }
   #input { background: #1e1e1e; color: #d4d4d4; border-color: #3c3c3c; }
   #input:disabled { background: #2d2d30; color: #8a8a8a; }
+  .mode-btn { background: #2d2d30; border-color: #3c3c3c; color: #c8c8c8; }
+  .mode-btn:hover { color: #fff; border-color: #0e639c; }
+  .mode-btn:disabled { color: #6a6a6a; border-color: #3c3c3c; }
+  .mode-menu { background: #252526; border-color: #3c3c3c; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .mode-menu button { color: #d4d4d4; }
+  .mode-menu button:hover { background: #2a2d2e; }
+  .mode-menu button.active { background: #094771; color: #fff; }
   #send { background: #0e639c; border-color: #0e639c; }
   #send:hover { background: #1177bb; }
   #send:disabled { background: #3c3c3c; border-color: #3c3c3c; color: #8a8a8a; }
@@ -135,13 +168,27 @@
   .caret { color: #9da0a6; }
   .tag { color: #9da0a6; border-color: #3c3c3c; }
   .tag.warn { color: #d7ba7d; border-color: #5a4a2a; }
+  #permissions { background: #252526; border-left-color: #3c3c3c; }
+  #permissions h1 { color: #cccccc; }
+  .perm-head h2 { color: #d4d4d4; }
+  .perm-input { background: #1e1e1e; color: #d4d4d4; border-color: #3c3c3c; }
+  .perm-add-btn { background: #0e639c; border-color: #0e639c; }
+  .perm-add-btn:hover { background: #1177bb; }
+  .perm-add-btn:disabled { background: #3c3c3c; border-color: #3c3c3c; color: #8a8a8a; }
+  .perm-hint, .perm-empty { color: #9da0a6; }
+  .perm-error { color: #f48771; }
+  .perm-row { background: #2d2d30; border-color: #3c3c3c; }
+  .perm-path { color: #c8c8c8; }
+  .perm-del { color: #9da0a6; }
+  .perm-del:hover { color: #f48771; }
+  .perm-del:disabled { color: #5a5a5a; }
   .confirm-text { color: #d4d4d4; }
   .confirm-actions button { background: #2d2d30; border-color: #3c3c3c; color: #d4d4d4; }
   #confirm-ok { background: #a1260d; border-color: #a1260d; color: #fff; }
   .event-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .copy-btn { border: 1px solid #3c3c3c; background: #2d2d30; color: #9da0a6; border-radius: 4px; padding: 1px 8px; font: inherit; font-size: 11px; cursor: pointer; }
   .copy-btn:hover { color: #d4d4d4; }
-  #to-bottom { position: absolute; right: 24px; bottom: 96px; border: 1px solid #0e639c; background: #0e639c; color: #fff; border-radius: 16px; padding: 5px 14px; font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  #to-bottom { position: absolute; right: 24px; bottom: 136px; border: 1px solid #0e639c; background: #0e639c; color: #fff; border-radius: 16px; padding: 5px 14px; font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
   #to-bottom[hidden] { display: none; }
   .event-text.markdown { white-space: normal; }
   .event-text.markdown p { margin: 0 0 8px; }
@@ -175,10 +222,47 @@
     <div id="conversation"></div>
     <button id="to-bottom" hidden type="button">回到底部</button>
     <form id="composer">
-      <textarea id="input" placeholder="选择工作区后即可输入…" disabled></textarea>
+      <div class="input-wrap">
+        <textarea id="input" placeholder="选择工作区后即可输入…" disabled></textarea>
+        <div class="mode-picker">
+          <button id="mode-btn" class="mode-btn" type="button" disabled>
+            <span id="mode-label">构建 build</span><span class="mode-caret">▴</span>
+          </button>
+          <div id="mode-menu" class="mode-menu" hidden>
+            <button type="button" data-mode="plan">计划 plan</button>
+            <button type="button" data-mode="build">构建 build</button>
+            <button type="button" data-mode="trusted">信任 trusted</button>
+          </div>
+        </div>
+      </div>
       <button id="send" type="submit" disabled>发送</button>
     </form>
   </main>
+
+  <aside id="permissions">
+    <h1>权限路径</h1>
+    <p class="hint" id="perm-workspace"></p>
+    <section class="perm-section">
+      <div class="perm-head"><h2>读权限</h2></div>
+      <div class="perm-add">
+        <input id="read-path" class="perm-input" type="text" placeholder="工作区外的目录" disabled>
+        <button id="read-add" class="perm-add-btn" type="button" disabled>添加</button>
+      </div>
+      <p class="perm-hint" id="read-hint">相对路径按工作区解析；只接受工作区外已存在的目录。</p>
+      <p class="perm-error" id="read-error" hidden></p>
+      <div id="read-list" class="perm-list"></div>
+    </section>
+    <section class="perm-section">
+      <div class="perm-head"><h2>写权限</h2></div>
+      <div class="perm-add">
+        <input id="write-path" class="perm-input" type="text" placeholder="工作区外的目录" disabled>
+        <button id="write-add" class="perm-add-btn" type="button" disabled>添加</button>
+      </div>
+      <p class="perm-hint" id="write-hint">写权限不含读权限；需要读取请同时添加读权限。</p>
+      <p class="perm-error" id="write-error" hidden></p>
+      <div id="write-list" class="perm-list"></div>
+    </section>
+  </aside>
 
   <div id="modal" hidden>
     <div class="modal">
@@ -209,6 +293,20 @@
 const conversationEl = document.getElementById('conversation');
 const inputEl = document.getElementById('input');
 const sendEl = document.getElementById('send');
+const modeBtn = document.getElementById('mode-btn');
+const modeLabel = document.getElementById('mode-label');
+const modeMenu = document.getElementById('mode-menu');
+const permWorkspaceEl = document.getElementById('perm-workspace');
+const readPathEl = document.getElementById('read-path');
+const readAddEl = document.getElementById('read-add');
+const readHintEl = document.getElementById('read-hint');
+const readErrorEl = document.getElementById('read-error');
+const readListEl = document.getElementById('read-list');
+const writePathEl = document.getElementById('write-path');
+const writeAddEl = document.getElementById('write-add');
+const writeHintEl = document.getElementById('write-hint');
+const writeErrorEl = document.getElementById('write-error');
+const writeListEl = document.getElementById('write-list');
 const listEl = document.getElementById('ws-list');
 const addEl = document.getElementById('ws-add');
 const statusEl = document.getElementById('status');
@@ -545,6 +643,156 @@ function formatTime(iso) {
   });
 }
 
+const MODE_LABELS = {
+  plan: '计划 plan',
+  build: '构建 build',
+  trusted: '信任 trusted',
+};
+
+function closeModeMenu() {
+  modeMenu.hidden = true;
+}
+
+function toggleModeMenu() {
+  if (modeBtn.disabled) return;
+  modeMenu.hidden = !modeMenu.hidden;
+}
+
+function renderMode(state) {
+  const mode = state.mode || 'build';
+  modeLabel.textContent = MODE_LABELS[mode] || mode;
+  modeMenu.querySelectorAll('button').forEach((button) => {
+    button.classList.toggle('active', button.dataset.mode === mode);
+  });
+  modeBtn.disabled = !state.current || state.running;
+  if (modeBtn.disabled) closeModeMenu();
+}
+
+async function chooseMode(mode) {
+  closeModeMenu();
+  try {
+    const state = await api('/api/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+    renderState(state);
+  } catch (err) {
+    errorLine(err.message);
+  }
+}
+
+function workspaceRootHint(state) {
+  if (!state.current) return '先选择工作区。';
+  if (state.mode === 'plan') return '工作区根：默认可读，plan 下不可写。';
+  if (state.mode === 'trusted') return '工作区根：默认可读可写；trusted 下全盘可读。';
+  return '工作区根：默认可读可写。';
+}
+
+function renderPermissionRows(container, paths, kind, disabled) {
+  container.replaceChildren();
+  if (!paths.length) {
+    const empty = document.createElement('div');
+    empty.className = 'perm-empty';
+    empty.textContent = '尚未添加';
+    container.append(empty);
+    return;
+  }
+  paths.forEach((path) => {
+    const row = document.createElement('div');
+    row.className = 'perm-row';
+    const label = document.createElement('span');
+    label.className = 'perm-path';
+    label.textContent = path;
+    label.title = path;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'perm-del';
+    del.textContent = '×';
+    del.title = '删除';
+    del.disabled = disabled;
+    del.onclick = () => removePermission(kind, path);
+    row.append(label, del);
+    container.append(row);
+  });
+}
+
+function renderPermissions(state) {
+  permWorkspaceEl.textContent = workspaceRootHint(state);
+  const mode = state.mode || 'build';
+  const idle = Boolean(state.current) && !state.running;
+  const writeAddAllowed = idle && mode !== 'plan';
+  readPathEl.disabled = !idle;
+  readAddEl.disabled = !idle;
+  writePathEl.disabled = !idle;
+  writeAddEl.disabled = !writeAddAllowed;
+  readHintEl.textContent = mode === 'trusted'
+    ? 'trusted 下全盘可读；读权限切回 build/plan 后生效。'
+    : '相对路径按工作区解析；只接受工作区外已存在的目录。';
+  writeHintEl.textContent = mode === 'plan'
+    ? 'plan 模式不可写；已有写权限保留但不生效，仍可删除。'
+    : mode === 'trusted'
+      ? 'trusted 下写仍受工作区与批准目录限制。'
+      : '写权限不含读权限；需要读取请同时添加读权限。';
+  readErrorEl.hidden = true;
+  readErrorEl.textContent = '';
+  writeErrorEl.hidden = true;
+  writeErrorEl.textContent = '';
+  renderPermissionRows(readListEl, state.read_roots || [], 'read', !idle);
+  renderPermissionRows(writeListEl, state.write_roots || [], 'write', !idle);
+}
+
+async function addReadPermission() {
+  const path = readPathEl.value.trim();
+  if (!path) return;
+  readErrorEl.hidden = true;
+  try {
+    const state = await api('/api/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'read', path }),
+    });
+    readPathEl.value = '';
+    renderState(state);
+  } catch (err) {
+    readErrorEl.textContent = err.message;
+    readErrorEl.hidden = false;
+  }
+}
+
+async function addWritePermission() {
+  const path = writePathEl.value.trim();
+  if (!path) return;
+  writeErrorEl.hidden = true;
+  try {
+    const state = await api('/api/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'write', path }),
+    });
+    writePathEl.value = '';
+    renderState(state);
+  } catch (err) {
+    writeErrorEl.textContent = err.message;
+    writeErrorEl.hidden = false;
+  }
+}
+
+async function removePermission(kind, path) {
+  try {
+    const state = await api(
+      `/api/permissions?kind=${encodeURIComponent(kind)}&path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' },
+    );
+    renderState(state);
+  } catch (err) {
+    if (kind === 'read') {
+      readErrorEl.textContent = err.message;
+      readErrorEl.hidden = false;
+    } else {
+      writeErrorEl.textContent = err.message;
+      writeErrorEl.hidden = false;
+    }
+  }
+}
+
 function renderState(state) {
   lastState = state;
   listEl.innerHTML = '';
@@ -634,6 +882,8 @@ function renderState(state) {
   });
 
   const usable = Boolean(state.current) && !state.running;
+  renderMode(state);
+  renderPermissions(state);
   inputEl.disabled = !usable;
   sendEl.disabled = !usable;
   addEl.disabled = state.running;
@@ -646,7 +896,7 @@ function renderState(state) {
   } else {
     const sessionTitle = state.current_session ? state.current_session.title : '未保存的新会话';
     setStatus(`当前工作区：${state.current} · ${sessionTitle}`);
-    inputEl.placeholder = '输入消息，Enter 发送，Shift+Enter 换行；支持 /mode、/allow';
+    inputEl.placeholder = '输入消息，Enter 发送，Shift+Enter 换行';
   }
 }
 
@@ -846,6 +1096,32 @@ inputEl.addEventListener('keydown', (event) => {
   }
 });
 addEl.onclick = openModal;
+modeBtn.onclick = (event) => {
+  event.stopPropagation();
+  toggleModeMenu();
+};
+modeMenu.onclick = (event) => event.stopPropagation();
+modeMenu.querySelectorAll('button').forEach((button) => {
+  button.onclick = () => chooseMode(button.dataset.mode);
+});
+document.addEventListener('click', closeModeMenu);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeModeMenu();
+});
+readAddEl.onclick = addReadPermission;
+readPathEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    addReadPermission();
+  }
+});
+writeAddEl.onclick = addWritePermission;
+writePathEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    addWritePermission();
+  }
+});
 document.getElementById('modal-close').onclick = closeModal;
 modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(); });
 document.getElementById('confirm-ok').onclick = () => settleConfirm(true);
