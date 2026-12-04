@@ -115,17 +115,17 @@ def test_session_records_user_thinking_assistant_and_tool_events(root):
     assert tool["step"] == 1
 
 
-def test_command_output_becomes_command_event(root):
+def test_unknown_command_output_becomes_command_event(root):
     session = make_session(root, ScriptedAgent(lambda: iter(())))
     session.add_workspace("proj")
-    session.submit("/mode plan")
+    session.submit("/nope")
     _wait_idle(session)
 
     events, _, _ = session.event_snapshot()
     types = [event["type"] for event in events]
     assert "user" in types
     command = next(event for event in events if event["type"] == "command")
-    assert "模式已切换为 plan" in command["text"]
+    assert "未知命令" in command["text"]
 
 
 def test_agent_error_is_recorded_once(root):

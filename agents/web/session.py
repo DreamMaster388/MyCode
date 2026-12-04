@@ -1,6 +1,7 @@
 """一次服务进程内的交互状态：启动目录、工作区、会话、输出缓冲与运行状态。"""
 from __future__ import annotations
 
+import os
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -8,12 +9,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ..cli.builtin import AllowCommand, ModeCommand
 from ..cli.registry import CommandRegistry
 from ..context.history import HistoryManager
 from ..core.approval import ApprovalHandler
 from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
+from ..fs import FsTarget, PathError, is_within, resolve_path
 from .approval import WebApprovalHandler
 from .config import DEFAULT_PORT, HOST
 from .events import EventLog
@@ -158,6 +159,25 @@ class WebSession:
                 if session is not None and session.session_id
                 else None
             )
+            mode = (
+                getattr(session.mode, "value", session.mode)
+                if session is not None
+                else AgentMode.BUILD.value
+            )
+            read_roots: list[str] = []
+            write_roots: list[str] = []
+            if session is not None:
+                guard = getattr(session.agent, "mode_guard", None)
+                if guard is not None:
+                    read_roots = sorted(
+                        {root.display_path for root in guard.approved_read_roots}
+                    )
+                    write_roots = sorted(
+                        {root.display_path for root in guard.approved_write_roots}
+                    )
+                else:
+                    read_roots = sorted(session.read_roots)
+                    write_roots = sorted(session.write_roots)
             return {
                 "startup_dir": str(self.startup_dir),
                 "workspaces": [self._label(path) for path in self.workspaces],
@@ -170,6 +190,9 @@ class WebSession:
                 },
                 "current_session": current_session,
                 "draft": session is not None and session.session_id is None,
+                "mode": mode,
+                "read_roots": read_roots,
+                "write_roots": write_roots,
                 "running": self._running,
                 "host": self.bind.host,
                 "port": self.bind.port,
@@ -378,6 +401,99 @@ class WebSession:
                 sessions.remove(session)
             self._bump_state()
             return self.snapshot()
+
+    # ---------------- 模式与权限 ----------------
+    def set_mode(self, mode: str) -> dict:
+        """切换当前会话模式；无工作区或运行中拒绝。"""
+        with self._lock:
+            self._ensure_idle()
+            session = self._current_session
+            if session is None:
+                raise BusyError("请先选择工作区")
+            guard = getattr(session.agent, "mode_guard", None)
+            if guard is None:
+                raise BusyError("当前会话没有可用的模式守卫")
+            raw = str(mode or "").strip().lower()
+            try:
+                target = AgentMode(raw)
+            except ValueError as exc:
+                raise WorkspaceError(f"未知的模式: {mode}") from exc
+            guard.set_mode(target)
+            session.mode = guard.mode
+            self._bump_state()
+            return self.snapshot()
+
+    def add_permission(self, kind: str, path: str) -> dict:
+        """添加一条工作区外的读/写权限路径。"""
+        with self._lock:
+            self._ensure_idle()
+            session = self._current_session
+            guard = self._require_guard(session)
+            label = self._permission_kind(kind)
+            if label == "write" and guard.mode is AgentMode.PLAN:
+                raise WorkspaceError("plan 模式下不能添加写权限")
+            target = self._existing_directory(guard, path)
+            workspace = resolve_path(guard.project_root, guard.project_root)
+            if is_within(workspace, target):
+                raise WorkspaceError("工作区根及其子目录已包含在工作区内，无需添加")
+            if label == "read":
+                guard.add_read_root(target.display_path)
+            else:
+                guard.add_write_root(target.display_path)
+            self._capture_runtime_state(session)
+            self._bump_state()
+            return self.snapshot()
+
+    def remove_permission(self, kind: str, path: str) -> dict:
+        """移除一条读/写权限路径；不存在时按无操作处理。"""
+        with self._lock:
+            self._ensure_idle()
+            session = self._current_session
+            guard = self._require_guard(session)
+            label = self._permission_kind(kind)
+            raw = str(path or "").strip()
+            if not raw:
+                raise WorkspaceError("路径不能为空")
+            try:
+                target = resolve_path(raw, guard.project_root)
+            except PathError as exc:
+                raise WorkspaceError(f"无法解析路径: {exc}") from exc
+            if label == "read":
+                guard.remove_read_root(target.display_path)
+            else:
+                guard.remove_write_root(target.display_path)
+            self._capture_runtime_state(session)
+            self._bump_state()
+            return self.snapshot()
+
+    @staticmethod
+    def _permission_kind(kind: str) -> str:
+        value = str(kind or "").strip().lower()
+        if value not in ("read", "write"):
+            raise WorkspaceError(f"未知的权限类别: {kind}")
+        return value
+
+    @staticmethod
+    def _require_guard(session: Optional[SessionRecord]):
+        if session is None:
+            raise BusyError("请先选择工作区")
+        guard = getattr(session.agent, "mode_guard", None)
+        if guard is None:
+            raise BusyError("当前会话没有可用的模式守卫")
+        return guard
+
+    @staticmethod
+    def _existing_directory(guard, path: str) -> FsTarget:
+        raw = str(path or "").strip()
+        if not raw:
+            raise WorkspaceError("路径不能为空")
+        try:
+            target = resolve_path(raw, guard.project_root)
+        except PathError as exc:
+            raise WorkspaceError(f"无法解析路径: {exc}") from exc
+        if not os.path.isdir(target.target_key):
+            raise WorkspaceError(f"目录不存在或不是目录: {target.display_path}")
+        return target
 
     # ---------------- 对话 ----------------
     def submit(self, text: str) -> None:
@@ -736,10 +852,7 @@ class WebSession:
             self._current_session = None
 
     def _build_registry(self) -> CommandRegistry:
-        registry = CommandRegistry()
-        registry.register(ModeCommand())
-        registry.register(AllowCommand())
-        return registry
+        return CommandRegistry()
 
     def _label(self, path: Path) -> str:
         try:

@@ -61,6 +61,8 @@ def test_real_tool_result_carries_denial(tmp_path):
     result = tool.run({"path": str(outside)})
     content = getattr(result, "content", str(result))
     assert "approval denied" in content.lower() or "批准" in content
+    assert guard.approved_read_roots == set()
+    assert guard.approved_write_roots == set()
 
 
 def test_denial_result_reaches_tool_event(tmp_path):
@@ -109,3 +111,44 @@ def test_denial_result_reaches_tool_event(tmp_path):
     events = session.event_snapshot()[0]
     tools = [event for event in events if event["type"] == "tool"]
     assert tools and "denied" in tools[0]["result"].lower()
+
+
+def test_denied_request_does_not_extend_web_state(tmp_path):
+    root = tmp_path / "startup"
+    workspace = root / "proj"
+    workspace.mkdir(parents=True)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+
+    class GuardedAgent:
+        def __init__(self, ws):
+            self.guard = ModeGuard(
+                project_root=str(ws),
+                approval_handler=WebApprovalHandler(),
+            )
+
+        def finalize_trace(self):
+            pass
+
+        @property
+        def mode_guard(self):
+            return self.guard
+
+    session = WebSession(
+        root, BindConfig(),
+        agent_builder=lambda ws, handler: GuardedAgent(ws),
+    )
+    client = TestClient(create_app(session))
+    assert client.post("/api/workspaces", json={"path": "proj"}).status_code == 200
+
+    decision = session.agent.mode_guard.request_access(
+        ApprovalRequest(
+            kind=AccessKind.READ,
+            target=resolve_path(str(outside), str(workspace)),
+            tool_name="Read",
+        )
+    )
+    assert decision is ApprovalDecision.DENY
+    state = client.get("/api/state").json()
+    assert state["read_roots"] == []
+    assert state["write_roots"] == []

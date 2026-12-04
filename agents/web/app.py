@@ -37,6 +37,15 @@ class ChatIn(BaseModel):
     text: str
 
 
+class ModeIn(BaseModel):
+    mode: str
+
+
+class PermissionIn(BaseModel):
+    kind: str
+    path: str
+
+
 def create_app(session: WebSession) -> FastAPI:
     app = FastAPI(title="MyCode Web", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.session = session
@@ -49,6 +58,20 @@ def create_app(session: WebSession) -> FastAPI:
     @app.get("/api/state")
     def state() -> dict:
         return session.snapshot()
+
+    @app.post("/api/mode")
+    def set_mode(payload: ModeIn) -> dict:
+        return _translate(lambda: session.set_mode(payload.mode))
+
+    @app.post("/api/permissions")
+    def add_permission(payload: PermissionIn) -> dict:
+        return _translate(
+            lambda: session.add_permission(payload.kind, payload.path)
+        )
+
+    @app.delete("/api/permissions")
+    def remove_permission(kind: str, path: str) -> dict:
+        return _translate(lambda: session.remove_permission(kind, path))
 
     @app.get("/api/tree")
     def tree(path: str | None = None) -> dict:

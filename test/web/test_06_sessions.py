@@ -157,15 +157,15 @@ def _event_text(session, event_type):
 def test_command_does_not_create_session_and_merges_into_first_chat(session):
     client = make_client(session)
     select(client)
-    send(client, session, "/mode 乱写")
+    send(client, session, "/nope")
 
     assert sessions_of(current_state(client)) == []
-    assert "未知的参数" in _event_text(session, "command")
+    assert "未知命令" in _event_text(session, "command")
 
     send(client, session, "开始")
     state = current_state(client)
     assert len(sessions_of(state)) == 1
-    assert "未知的参数" in _event_text(session, "command")
+    assert "未知命令" in _event_text(session, "command")
     assert any(
         event["type"] == "user" and event["text"] == "开始"
         for event in session.event_snapshot()[0]
