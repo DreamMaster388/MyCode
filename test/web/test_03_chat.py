@@ -116,6 +116,42 @@ def read_until(base, predicate, client=None, timeout=8.0):
     raise AssertionError(f"流提前结束，已收到: {events}")
 
 
+def read_until_after_snapshot(base, trigger, predicate, timeout=8.0):
+    """先订阅到 snapshot，再触发变更，避免用 sleep 赌流已就绪。"""
+    events = []
+    result = {}
+    thread = None
+
+    def run():
+        try:
+            result["response"] = trigger()
+        except Exception as exc:  # noqa: BLE001 - 传递给主线程断言
+            result["error"] = exc
+
+    deadline = time.time() + timeout
+    with httpx.stream("GET", f"{base}/api/stream", timeout=timeout) as resp:
+        assert resp.status_code == 200
+        pending = ""
+        for chunk in resp.iter_text():
+            pending += chunk
+            while "\n\n" in pending:
+                block, pending = pending.split("\n\n", 1)
+                events.extend(parse_sse([block]))
+                if thread is None and any(name == "snapshot" for name, _ in events):
+                    thread = threading.Thread(target=run, daemon=True)
+                    thread.start()
+                if predicate(events):
+                    if thread is not None:
+                        thread.join(timeout=5)
+                        assert not thread.is_alive()
+                    if "error" in result:
+                        raise result["error"]
+                    assert result["response"].status_code == 200
+                    return events
+            assert time.time() < deadline, f"等待事件超时，已收到: {events}"
+    raise AssertionError(f"流提前结束，已收到: {events}")
+
+
 def wait_idle(client, timeout=5.0):
     deadline = time.time() + timeout
     while time.time() < deadline:

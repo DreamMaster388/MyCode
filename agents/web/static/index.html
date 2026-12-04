@@ -319,6 +319,7 @@ const toBottomEl = document.getElementById('to-bottom');
 let lastState = null;
 let lastStep = null;
 let replaying = false;
+let permissionsScope = null;
 const eventNodes = new Map();
 
 function setStatus(text) { statusEl.textContent = text; }
@@ -718,12 +719,18 @@ function renderPermissionRows(container, paths, kind, disabled) {
 
 function renderPermissions(state) {
   permWorkspaceEl.textContent = workspaceRootHint(state);
+  const scope = `${state.current_path || ''}::${state.current_session ? state.current_session.id : 'draft'}`;
+  if (permissionsScope !== scope) {
+    permissionsScope = scope;
+    readPathEl.value = '';
+    writePathEl.value = '';
+  }
   const mode = state.mode || 'build';
   const idle = Boolean(state.current) && !state.running;
   const writeAddAllowed = idle && mode !== 'plan';
   readPathEl.disabled = !idle;
   readAddEl.disabled = !idle;
-  writePathEl.disabled = !idle;
+  writePathEl.disabled = !writeAddAllowed;
   writeAddEl.disabled = !writeAddAllowed;
   readHintEl.textContent = mode === 'trusted'
     ? 'trusted 下全盘可读；读权限切回 build/plan 后生效。'
@@ -742,8 +749,13 @@ function renderPermissions(state) {
 }
 
 async function addReadPermission() {
+  if (readAddEl.disabled) return;
   const path = readPathEl.value.trim();
-  if (!path) return;
+  if (!path) {
+    readErrorEl.textContent = '路径不能为空';
+    readErrorEl.hidden = false;
+    return;
+  }
   readErrorEl.hidden = true;
   try {
     const state = await api('/api/permissions', {
@@ -759,8 +771,13 @@ async function addReadPermission() {
 }
 
 async function addWritePermission() {
+  if (writeAddEl.disabled) return;
   const path = writePathEl.value.trim();
-  if (!path) return;
+  if (!path) {
+    writeErrorEl.textContent = '路径不能为空';
+    writeErrorEl.hidden = false;
+    return;
+  }
   writeErrorEl.hidden = true;
   try {
     const state = await api('/api/permissions', {

@@ -2,11 +2,13 @@
 import threading
 import time
 
+import httpx
 import pytest
 
 from agents.fs import writable_roots
 from agents.web.app import create_app
 from agents.web.session import BindConfig, WebSession
+from test_03_chat import live_server, read_until_after_snapshot
 from test_06_sessions import (
     Builder,
     current_state,
@@ -78,6 +80,32 @@ def test_write_only_permission_does_not_grant_read(root):
 
     assert add(client, "write", outside).status_code == 200
     assert client.get("/api/state").json()["read_roots"] == []
+
+
+def test_draft_write_permission_carries_into_created_session(root):
+    session = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(session)
+    select(client)
+    outside = str(root / "other")
+    assert add(client, "write", outside).status_code == 200
+    send(client, session, "开始")
+
+    assert write_roots(client) == [outside]
+    assert sessions_of(current_state(client))
+
+
+def test_abandoned_draft_write_permission_is_discarded(root):
+    session = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(session)
+    select(client)
+    outside = str(root / "other")
+    assert add(client, "write", outside).status_code == 200
+
+    select(client)
+
+    assert write_roots(client) == []
+    assert session.agent.mode_guard.approved_write_roots == set()
+    assert sessions_of(current_state(client)) == []
 
 
 def test_plan_rejects_write_add_but_keeps_and_allows_removing_existing(root):
@@ -195,3 +223,36 @@ def test_write_permission_is_rejected_while_running(root):
 
     gate.set()
     thread.join(timeout=5)
+
+
+def test_add_write_permission_emits_state_event(root):
+    session = WebSession(root, BindConfig(), agent_builder=Builder())
+    outside = str(root / "other")
+    with live_server(session) as base:
+        http = httpx.Client(base_url=base, timeout=8)
+        try:
+            assert http.post("/api/workspaces", json={"path": "proj"}).status_code == 200
+
+            def trigger():
+                return httpx.post(
+                    f"{base}/api/permissions",
+                    json={"kind": "write", "path": outside},
+                    timeout=5,
+                )
+
+            events = read_until_after_snapshot(
+                base,
+                trigger,
+                lambda items: any(
+                    name == "state"
+                    and data["state"].get("write_roots") == [outside]
+                    for name, data in items
+                ),
+            )
+            assert any(
+                name == "state"
+                and data["state"].get("write_roots") == [outside]
+                for name, data in events
+            )
+        finally:
+            http.close()

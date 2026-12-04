@@ -8,7 +8,7 @@ import pytest
 from agents.fs import readable_roots
 from agents.web.app import create_app
 from agents.web.session import BindConfig, WebSession
-from test_03_chat import live_server, read_until
+from test_03_chat import live_server, read_until_after_snapshot
 from test_06_sessions import (
     Builder,
     current_state,
@@ -162,20 +162,30 @@ def test_read_permission_is_isolated_per_session_and_restored(root):
     assert read_roots(client) == []
 
 
-def test_draft_read_permission_carries_into_created_session_and_is_discarded(root):
+def test_draft_read_permission_carries_into_created_session(root):
     session = WebSession(root, BindConfig(), agent_builder=Builder())
     client = make_client(session)
     select(client)
     outside = str(root / "other")
     assert add(client, "read", outside).status_code == 200
     send(client, session, "开始")
-    session_id = sessions_of(current_state(client))[0]["id"]
+
+    assert read_roots(client) == [outside]
+    assert sessions_of(current_state(client))
+
+
+def test_abandoned_draft_read_permission_is_discarded(root):
+    session = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(session)
+    select(client)
+    outside = str(root / "other")
+    assert add(client, "read", outside).status_code == 200
 
     select(client)
-    assert read_roots(client) == []
 
-    client.post("/api/sessions/open", json={"workspace": "proj", "session_id": session_id})
-    assert read_roots(client) == [outside]
+    assert read_roots(client) == []
+    assert session.agent.mode_guard.approved_read_roots == set()
+    assert sessions_of(current_state(client)) == []
 
 
 def test_restart_clears_read_permissions(root):
@@ -233,16 +243,15 @@ def test_add_read_permission_emits_state_event(root):
         try:
             assert http.post("/api/workspaces", json={"path": "proj"}).status_code == 200
 
-            def add_permission():
-                time.sleep(0.5)
-                http.post(
+            def trigger():
+                return http.post(
                     "/api/permissions",
                     json={"kind": "read", "path": outside},
                 )
 
-            threading.Thread(target=add_permission, daemon=True).start()
-            events = read_until(
+            events = read_until_after_snapshot(
                 base,
+                trigger,
                 lambda items: any(
                     name == "state"
                     and data["state"].get("read_roots") == [outside]

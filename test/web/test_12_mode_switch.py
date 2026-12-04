@@ -8,7 +8,7 @@ import pytest
 from agents.core.mode import AgentMode
 from agents.web.app import create_app
 from agents.web.session import BindConfig, WebSession
-from test_03_chat import live_server, read_until
+from test_03_chat import live_server, read_until_after_snapshot
 from test_06_sessions import (
     Builder,
     current_state,
@@ -124,19 +124,29 @@ def test_mode_is_isolated_per_session_and_restored_on_switch(root):
     assert session.agent.mode_guard.mode is AgentMode.BUILD
 
 
-def test_draft_mode_carries_into_created_session_and_discarded_when_abandoned(root):
+def test_draft_mode_carries_into_created_session(root):
     session = WebSession(root, BindConfig(), agent_builder=Builder())
     client = make_client(session)
     select(client)
     assert client.post("/api/mode", json={"mode": "plan"}).status_code == 200
     send(client, session, "开始")
-    session_id = sessions_of(current_state(client))[0]["id"]
+
+    assert mode_of(client) == "plan"
+    assert session.agent.mode_guard.mode is AgentMode.PLAN
+    assert sessions_of(current_state(client))
+
+
+def test_abandoned_draft_mode_is_discarded(root):
+    session = WebSession(root, BindConfig(), agent_builder=Builder())
+    client = make_client(session)
+    select(client)
+    assert client.post("/api/mode", json={"mode": "plan"}).status_code == 200
 
     select(client)
-    assert mode_of(client) == "build"
 
-    client.post("/api/sessions/open", json={"workspace": "proj", "session_id": session_id})
-    assert mode_of(client) == "plan"
+    assert mode_of(client) == "build"
+    assert session.agent.mode_guard.mode is AgentMode.BUILD
+    assert sessions_of(current_state(client)) == []
 
 
 def test_restart_starts_from_build(root):
@@ -166,13 +176,12 @@ def test_mode_switch_emits_state_event(root):
         try:
             assert http.post("/api/workspaces", json={"path": "proj"}).status_code == 200
 
-            def switch():
-                time.sleep(0.5)
-                http.post("/api/mode", json={"mode": "plan"})
+            def trigger():
+                return http.post("/api/mode", json={"mode": "plan"})
 
-            threading.Thread(target=switch, daemon=True).start()
-            events = read_until(
+            events = read_until_after_snapshot(
                 base,
+                trigger,
                 lambda items: any(
                     name == "state" and data["state"].get("mode") == "plan"
                     for name, data in items
