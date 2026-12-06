@@ -329,7 +329,10 @@ def test_answered_choice_persists_with_session(root):
     assert saved_choice["source"] == "model"
 
 
-def test_web_ask_user_end_to_end_records_tool_result(root, monkeypatch):
+@pytest.mark.parametrize("tool_name", ["AskUser", "askuser"])
+def test_web_ask_user_end_to_end_records_tool_result(
+    root, monkeypatch, tool_name
+):
     import agents.web.agent_factory as factory
     from agents.core.config import Config as RealConfig
     from agents.core.llm_response import (
@@ -351,7 +354,7 @@ def test_web_ask_user_end_to_end_records_tool_result(root, monkeypatch):
                 yield LLMStreamChunk(
                     type=LLMStreamChunkType.DONE,
                     tool_calls=[ToolCall(
-                        id="c1", name="AskUser",
+                        id="c1", name=tool_name,
                         arguments=json.dumps(options_args()),
                     )],
                 )
@@ -402,7 +405,7 @@ def test_web_ask_user_end_to_end_records_tool_result(root, monkeypatch):
             assert find_choice(final_events, done=True)["answer"] == "B"
             assert not any(
                 event.get("type") == "tool"
-                and event.get("name") == "AskUser"
+                and str(event.get("name", "")).lower() == "askuser"
                 for event in final_events
             )
         finally:

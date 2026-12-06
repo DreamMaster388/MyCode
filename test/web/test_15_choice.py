@@ -166,11 +166,9 @@ def test_agent_sends_options_as_string_array_schema():
     assert options["items"] == {"type": "string"}
 
 
-def test_web_factory_registers_ask_user_and_bare_agent_does_not(tmp_path, monkeypatch):
+def test_web_factory_registers_ask_user(tmp_path, monkeypatch):
     import agents.web.agent_factory as factory
-    from agents.agent.code_agent import CodeAgent
     from agents.core.config import Config as RealConfig
-    from agents.tools.registry import ToolRegistry
     from agents.web.session import BindConfig, WebSession
 
     class FakeLLM:
@@ -197,13 +195,71 @@ def test_web_factory_registers_ask_user_and_bare_agent_does_not(tmp_path, monkey
     finally:
         session.shutdown()
 
-    bare = CodeAgent(
-        name="bare",
-        llm=FakeLLM(),
-        config=RealConfig(trace_enabled=False),
-        tool_registry=ToolRegistry(),
+
+def test_eval_and_builtin_do_not_register_ask_user(tmp_path, monkeypatch):
+    import agents.tools.builtin as builtin
+    import eval.agent_runner as eval_runner
+
+    class FakeLLM:
+        model = "fake-model"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+    monkeypatch.setattr(eval_runner, "HelloAgentsLLM", FakeLLM)
+    workdir = tmp_path / "eval-work"
+    workdir.mkdir()
+
+    agent = eval_runner.build_agent(str(workdir), max_steps=1)
+
+    assert agent.tool_registry.get_tool("AskUser") is None
+    assert "AskUserTool" not in getattr(builtin, "__all__", [])
+    assert not hasattr(builtin, "AskUserTool")
+
+
+def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
+    from agents.agent.code_agent import CodeAgent
+    from agents.core.config import Config
+    from agents.tools.builtin import MultiEditTool, TodoWriteTool
+    from agents.tools.registry import ToolRegistry
+
+    todo = TodoWriteTool(
+        project_root=str(tmp_path),
+        persistence_dir=str(tmp_path / "todos"),
     )
-    assert bare.tool_registry.get_tool("AskUser") is None
+    multi = MultiEditTool(project_root=str(tmp_path))
+    for tool, field in ((todo, "todos"), (multi, "edits")):
+        prop = tool.to_openai_schema()["function"]["parameters"]["properties"][field]
+        assert prop["type"] == "array"
+        assert prop.get("items") != {"type": "string"}
+
+    llm = _CapturingLLM()
+    registry = ToolRegistry()
+    registry.register_tool(todo)
+    registry.register_tool(multi)
+    agent = CodeAgent(
+        name="object-array-check",
+        llm=llm,
+        config=Config(
+            trace_enabled=False,
+            skills_enabled=False,
+            subagent_enabled=False,
+            todowrite_enabled=False,
+            devlog_enabled=False,
+            context_summary_enabled=False,
+            context_truncation_enabled=False,
+            context_recall_enabled=False,
+        ),
+        tool_registry=registry,
+        max_steps=2,
+    )
+
+    assert list(agent.stream_run("hi"))
+
+    by_name = {tool["function"]["name"]: tool for tool in llm.tools}
+    for name, field in (("TodoWrite", "todos"), ("MultiEdit", "edits")):
+        prop = by_name[name]["function"]["parameters"]["properties"][field]
+        assert prop.get("items") != {"type": "string"}
 
 
 def test_tool_ignores_model_supplied_source():

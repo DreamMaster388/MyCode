@@ -608,6 +608,7 @@ function makeChoiceNode(event) {
     const refresh = () => { submit.disabled = !input.value.trim(); };
     input.addEventListener('input', refresh);
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         if (!input.value.trim()) return;
@@ -1273,6 +1274,7 @@ document.getElementById('composer').addEventListener('submit', (event) => {
   send();
 });
 inputEl.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     send();

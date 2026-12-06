@@ -8,6 +8,7 @@ from ..tools.errors import ToolErrorCode
 from ..tools.response import ToolResponse
 
 CANCEL_TEXT = "用户取消了选择"
+ASK_USER_TOOL_NAME = "AskUser"
 
 # requester(question, options, allow_input, source) -> 用户答案或 CANCEL_TEXT
 Requester = Callable[[str, List[str], bool, str], str]
@@ -18,7 +19,7 @@ class AskUserTool(Tool):
 
     def __init__(self, requester: Requester) -> None:
         super().__init__(
-            name="AskUser",
+            name=ASK_USER_TOOL_NAME,
             description=(
                 "Ask the user to choose from a list of options, or to provide a short "
                 "answer. Use it only when you need a decision you cannot make yourself. "
@@ -42,6 +43,7 @@ class AskUserTool(Tool):
                 type="array",
                 description="供用户选择的选项；至少一项，按显示顺序排列。",
                 required=True,
+                items={"type": "string"},
             ),
             ToolParameter(
                 name="allow_input",

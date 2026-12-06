@@ -16,7 +16,7 @@ from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from ..fs import FsTarget, PathError, is_within, resolve_path
 from .approval import WebApprovalHandler
-from .ask_user_tool import CANCEL_TEXT, AskUserTool
+from .ask_user_tool import ASK_USER_TOOL_NAME, CANCEL_TEXT, AskUserTool
 from .config import DEFAULT_PORT, HOST
 from .events import EventLog
 from .store import SessionCorrupt, SessionStore
@@ -602,7 +602,7 @@ class WebSession:
                         last_type = "assistant"
                     log.append_text(block_id, data.get("text", ""))
             elif event.type == StreamEventType.TOOL_CALL_START:
-                if str(data.get("tool_name", "")) == "AskUser":
+                if self._is_ask_user(data.get("tool_name", "")):
                     # 选择卡片由工具在等待回答时创建，不生成通用工具卡片。
                     last_type = "choice"
                     block_id = None
@@ -620,7 +620,7 @@ class WebSession:
                     last_type = "tool"
                     block_id = None
             elif event.type == StreamEventType.TOOL_CALL_FINISH:
-                if str(data.get("tool_name", "")) == "AskUser":
+                if self._is_ask_user(data.get("tool_name", "")):
                     last_type = "choice"
                     block_id = None
                 elif log is not None:
@@ -682,6 +682,11 @@ class WebSession:
         log.create({"type": "notice", "text": notice})
 
     # ---------------- 交互选择 ----------------
+    @staticmethod
+    def _is_ask_user(tool_name: object) -> bool:
+        """工具注册表大小写不敏感，会话层也按同一身份识别 AskUser。"""
+        return ASK_USER_TOOL_NAME.lower() == str(tool_name).strip().lower()
+
     def _request_choice(self, question: str, options: list[str],
                         allow_input: bool, source: str = "model") -> str:
         """创建待答选择卡片并阻塞等待；返回用户答案或取消字符串。"""
