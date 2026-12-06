@@ -32,6 +32,8 @@ SYSTEM_PROMPT = """You are a coding assistant operating in the user's local work
 
 3. Discouraged pattern (AVOID): do not reimplement dedicated-tool behavior inside Bash. Using shell commands such as `cat`/`head` to read files, `sed`/`awk` to edit, or `grep`/`find` to search is discouraged - use the dedicated Read/Edit/Grep/Glob tools instead. Bash is for execution, not for reading, searching, or editing files.
 
+4. Asking the user - AskUser: when you need the user to choose between concrete options, or to supply a short value you cannot infer, call AskUser instead of asking in prose. Ask one question at a time. Do not use AskUser to confirm routine steps. If the user cancels, continue with a sensible default or explain what you need.
+
 Keep responses concise: state conclusions directly and include only the necessary code snippets.
 """
 
@@ -48,6 +50,9 @@ def build_agent(workspace: Path | str, approval_handler: Optional[ApprovalHandle
     )
 
     registry = ToolRegistry()
+    ask_tool = getattr(approval_handler, "ask_tool", None)
+    if ask_tool is not None:
+        registry.register_tool(ask_tool)
     for tool in (
         ReadTool(project_root=root, working_dir=root, policy=policy,
                  policy_provider=guard.sandbox_policy, access_guard=guard),

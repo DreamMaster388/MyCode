@@ -10,7 +10,14 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .session import AgentBuildError, BusyError, StorageError, WebSession, WorkspaceError
+from .session import (
+    AgentBuildError,
+    BusyError,
+    ChoiceError,
+    StorageError,
+    WebSession,
+    WorkspaceError,
+)
 from .tree import TreeError, list_directories
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -44,6 +51,12 @@ class ModeIn(BaseModel):
 class PermissionIn(BaseModel):
     kind: str
     path: str
+
+
+class ChoiceIn(BaseModel):
+    id: str
+    action: str
+    value: str | None = None
 
 
 def create_app(session: WebSession) -> FastAPI:
@@ -106,6 +119,12 @@ def create_app(session: WebSession) -> FastAPI:
         _translate(lambda: session.submit(payload.text))
         return {"ok": True}
 
+    @app.post("/api/choice")
+    def answer_choice(payload: ChoiceIn) -> dict:
+        return _translate(
+            lambda: session.answer_choice(payload.id, payload.action, payload.value)
+        )
+
     @app.get("/api/stream")
     def stream() -> StreamingResponse:
         return StreamingResponse(
@@ -121,7 +140,7 @@ def _translate(action):
     """把会话层的业务异常映射成 HTTP 状态码。"""
     try:
         return action()
-    except (WorkspaceError, TreeError) as exc:
+    except (WorkspaceError, TreeError, ChoiceError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

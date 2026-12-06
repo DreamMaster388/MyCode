@@ -1,4 +1,4 @@
-"""05 web 审批拒绝：审批器只拒绝，拒绝原因随工具结果进入页面事件。"""
+"""05 web 审批：有交互工具时走选择卡片，无工具时 fail-closed。"""
 import sys
 import time
 
@@ -9,9 +9,17 @@ from agents.core.mode import ModeGuard
 from agents.core.streaming import StreamEvent, StreamEventType
 from agents.fs import AccessKind, build_policy, resolve_path
 from agents.tools.builtin import ReadTool
+from agents.tools.response import ToolResponse
 from agents.web.app import create_app
 from agents.web.approval import WebApprovalHandler
 from agents.web.session import BindConfig, WebSession
+
+
+class _RejectTool:
+    """替身 AskUser：审批一律返回拒绝。"""
+
+    def run(self, parameters, source="model"):
+        return ToolResponse.success("拒绝")
 
 
 def test_handler_denies_without_output():
@@ -48,7 +56,7 @@ def test_real_tool_result_carries_denial(tmp_path):
     guard = ModeGuard(
         project_root=str(workspace),
         policy=policy,
-        approval_handler=WebApprovalHandler(),
+        approval_handler=WebApprovalHandler(_RejectTool()),
     )
     tool = ReadTool(
         project_root=str(workspace),

@@ -48,6 +48,24 @@
   .event.tool details { border: 1px solid #e2e2e2; border-radius: 6px; padding: 8px 10px; background: #fff; }
   .event.tool summary { color: #555; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .event.tool pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f7f7f7; padding: 6px; border-radius: 4px; }
+  .event.choice { border: 1px solid #e2e2e2; border-radius: 8px; background: #fff; padding: 10px 12px; }
+  .event.choice.approval { border-color: #e0b25c; background: #fffaf0; }
+  .choice-label { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 4px; }
+  .event.choice.approval .choice-label { color: #a06000; }
+  .choice-question { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.55; margin-bottom: 8px; }
+  .choice-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .choice-option { border: 1px solid #2f6fd0; background: #eef4ff; color: #1b4f9c; border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+  .choice-option:hover { background: #dce8ff; }
+  .choice-option:disabled { opacity: .6; cursor: not-allowed; }
+  .choice-input-row { display: flex; gap: 6px; margin-bottom: 8px; }
+  .choice-input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; }
+  .choice-submit { border: 1px solid #2f6fd0; background: #2f6fd0; color: #fff; border-radius: 4px; padding: 0 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  .choice-submit:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
+  .choice-cancel { border: 1px solid #ccc; background: #fff; color: #666; border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .choice-cancel:disabled { opacity: .6; cursor: not-allowed; }
+  .choice-answer { font-size: 12px; color: #555; }
+  .event.choice.approval .choice-answer { color: #8a5a00; }
+  .choice-error { color: #c0392b; font-size: 12px; margin-top: 6px; }
   .event.thinking summary { color: #777; font-size: 12px; cursor: pointer; }
   .event.thinking[open] summary { margin-bottom: 4px; }
   .event.command .event-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -139,6 +157,20 @@
   .event.tool details { background: #252526; border-color: #3c3c3c; }
   .event.tool summary { color: #c8c8c8; }
   .event.tool pre { background: #1e1e1e; color: #d4d4d4; }
+  .event.choice { background: #252526; border-color: #3c3c3c; }
+  .event.choice.approval { background: #2b2418; border-color: #6b5320; }
+  .choice-label { color: #c8c8c8; }
+  .event.choice.approval .choice-label { color: #d7ba7d; }
+  .choice-question { color: #d4d4d4; }
+  .choice-option { background: #094771; border-color: #0e639c; color: #e8f0ff; }
+  .choice-option:hover { background: #0e639c; }
+  .choice-input { background: #1e1e1e; color: #d4d4d4; border-color: #3c3c3c; }
+  .choice-submit { background: #0e639c; border-color: #0e639c; }
+  .choice-submit:disabled { background: #3c3c3c; border-color: #3c3c3c; color: #8a8a8a; }
+  .choice-cancel { background: #2d2d30; border-color: #3c3c3c; color: #c8c8c8; }
+  .choice-answer { color: #c8c8c8; }
+  .event.choice.approval .choice-answer { color: #d7ba7d; }
+  .choice-error { color: #f48771; }
   .event.command .event-text { color: #c8c8c8; }
   .event.error .event-label, .event.error .event-text { color: #f48771; }
   .event.notice .event-text { color: #d7ba7d; }
@@ -321,6 +353,8 @@ let lastStep = null;
 let replaying = false;
 let permissionsScope = null;
 const eventNodes = new Map();
+const CHOICE_CANCEL_TEXT = '用户取消了选择';
+const choiceSubmitting = new Set();
 
 function setStatus(text) { statusEl.textContent = text; }
 
@@ -485,6 +519,10 @@ function makeEventNode(event) {
     return wrap;
   }
 
+  if (event.type === 'choice') {
+    return makeChoiceNode(event);
+  }
+
   if (event.type === 'thinking') {
     const details = document.createElement('details');
     const summary = document.createElement('summary');
@@ -520,6 +558,128 @@ function makeEventNode(event) {
   return wrap;
 }
 
+function makeChoiceNode(event) {
+  const wrap = document.createElement('div');
+  wrap.className = `event choice${event.source === 'approval' ? ' approval' : ''}`;
+  if (event.id) wrap.dataset.id = event.id;
+  wrap.dataset.pending = event.done ? '0' : '1';
+
+  const label = document.createElement('div');
+  label.className = 'choice-label';
+  label.textContent = event.source === 'approval' ? '权限审批' : '需要你的选择';
+  const question = document.createElement('div');
+  question.className = 'choice-question';
+  question.textContent = event.question || '';
+  wrap.append(label, question);
+
+  if (event.done) {
+    const answer = document.createElement('div');
+    answer.className = 'choice-answer';
+    const cancelled = event.answer === CHOICE_CANCEL_TEXT;
+    answer.textContent = cancelled ? '已取消' : `已选择：${event.answer ?? ''}`;
+    wrap.append(answer);
+    return wrap;
+  }
+
+  const options = document.createElement('div');
+  options.className = 'choice-options';
+  (event.options || []).forEach((option) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'choice-option';
+    button.textContent = option;
+    button.onclick = () => submitChoice(event.id, 'select', option, wrap);
+    options.append(button);
+  });
+  wrap.append(options);
+
+  if (event.allow_input) {
+    const row = document.createElement('div');
+    row.className = 'choice-input-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'choice-input';
+    input.placeholder = '输入你的回答，Enter 提交';
+    const submit = document.createElement('button');
+    submit.type = 'button';
+    submit.className = 'choice-submit';
+    submit.textContent = '提交';
+    submit.disabled = true;
+    const refresh = () => { submit.disabled = !input.value.trim(); };
+    input.addEventListener('input', refresh);
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!input.value.trim()) return;
+        submitChoice(event.id, 'input', input.value, wrap);
+      }
+    });
+    submit.onclick = () => {
+      if (!input.value.trim()) return;
+      submitChoice(event.id, 'input', input.value, wrap);
+    };
+    row.append(input, submit);
+    wrap.append(row);
+  }
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'choice-cancel';
+  cancel.textContent = '取消';
+  cancel.onclick = () => submitChoice(event.id, 'cancel', null, wrap);
+  wrap.append(cancel);
+  return wrap;
+}
+
+function setChoiceDisabled(wrap, disabled) {
+  wrap.querySelectorAll('button, input').forEach((el) => { el.disabled = disabled; });
+  if (!disabled) {
+    const input = wrap.querySelector('.choice-input');
+    const submit = wrap.querySelector('.choice-submit');
+    if (input && submit) submit.disabled = !input.value.trim();
+  }
+}
+
+async function submitChoice(id, action, value, wrap) {
+  if (!id || choiceSubmitting.has(id)) return;
+  choiceSubmitting.add(id);
+  setChoiceDisabled(wrap, true);
+  const oldError = wrap.querySelector('.choice-error');
+  if (oldError) oldError.remove();
+  try {
+    await api('/api/choice', {
+      method: 'POST',
+      body: JSON.stringify({ id, action, value }),
+    });
+  } catch (err) {
+    const line = document.createElement('div');
+    line.className = 'choice-error';
+    line.textContent = `提交失败：${err.message}`;
+    wrap.append(line);
+    setChoiceDisabled(wrap, false);
+  } finally {
+    choiceSubmitting.delete(id);
+  }
+}
+
+function hasPendingChoice() {
+  return Boolean(conversationEl.querySelector('.event.choice[data-pending="1"]'));
+}
+
+function syncChoiceStatus(event) {
+  if (event.type !== 'choice') return;
+  if (!event.done) {
+    setStatus('等待你的选择…');
+    inputEl.placeholder = '等待你的选择…';
+    return;
+  }
+  if (lastState && lastState.running) {
+    setStatus('正在运行，请等待本轮结束…');
+    inputEl.placeholder = '运行中…';
+  }
+}
+
 function markThinkingDone() {
   eventNodes.forEach((node) => {
     if (!node.classList.contains('thinking')) return;
@@ -550,6 +710,7 @@ function appendEventNode(event) {
   } else {
     markThinkingDone();
   }
+  syncChoiceStatus(event);
   if (!replaying) {
     renderAssistantNodes(event.type === 'assistant' ? event.id : null);
   }
@@ -567,6 +728,7 @@ function updateEventNode(event) {
   current.replaceWith(node);
   eventNodes.set(event.id, node);
   markThinkingDone();
+  syncChoiceStatus(event);
   renderAssistantNodes(null);
 }
 
@@ -905,8 +1067,13 @@ function renderState(state) {
   sendEl.disabled = !usable;
   addEl.disabled = state.running;
   if (state.running) {
-    setStatus('正在运行，请等待本轮结束…');
-    inputEl.placeholder = '运行中…';
+    if (hasPendingChoice()) {
+      setStatus('等待你的选择…');
+      inputEl.placeholder = '等待你的选择…';
+    } else {
+      setStatus('正在运行，请等待本轮结束…');
+      inputEl.placeholder = '运行中…';
+    }
   } else if (!state.current) {
     setStatus('先选择工作区，才能开始对话。');
     inputEl.placeholder = '选择工作区后即可输入…';
@@ -1107,6 +1274,7 @@ document.getElementById('composer').addEventListener('submit', (event) => {
   send();
 });
 inputEl.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     send();

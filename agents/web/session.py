@@ -16,6 +16,7 @@ from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from ..fs import FsTarget, PathError, is_within, resolve_path
 from .approval import WebApprovalHandler
+from .ask_user_tool import ASK_USER_TOOL_NAME, CANCEL_TEXT, AskUserTool
 from .config import DEFAULT_PORT, HOST
 from .events import EventLog
 from .store import SessionCorrupt, SessionStore
@@ -23,6 +24,10 @@ from .store import SessionCorrupt, SessionStore
 
 class WorkspaceError(ValueError):
     """工作区路径非法或不在列表中。"""
+
+
+class ChoiceError(ValueError):
+    """选择请求的提交不合法。"""
 
 
 class BusyError(RuntimeError):
@@ -71,6 +76,17 @@ class SessionRecord:
         return self.session_id is None
 
 
+@dataclass
+class _PendingChoice:
+    """一次等待页面回答的选择请求。"""
+
+    event_id: str
+    options: tuple[str, ...]
+    allow_input: bool
+    result: Optional[str] = None
+    event: threading.Event = field(default_factory=threading.Event)
+
+
 class WebSession:
     """进程级状态容器；同一时刻只支持一个运行。"""
 
@@ -92,6 +108,8 @@ class WebSession:
         self._registry = self._build_registry()
         self._sessions: dict[Path, list[SessionRecord]] = {}
         self._current_session: Optional[SessionRecord] = None
+        self._pending_choices: dict[str, _PendingChoice] = {}
+        self._current_step: Optional[int] = None
         self._store = SessionStore(self.startup_dir)
         self._index_paths: list[str] = []
         self._restore()
@@ -534,6 +552,8 @@ class WebSession:
             self._record_event({"type": "error", "text": f"[错误] {exc}"})
         finally:
             with self._lock:
+                self._cancel_pending_choices()
+                self._current_step = None
                 try:
                     self._sync_current()
                 except Exception as exc:
@@ -561,6 +581,7 @@ class WebSession:
             step = data.get("step")
             if step is not None and step != current_step:
                 current_step = step
+                self._current_step = step
                 last_type = None
                 block_id = None
 
@@ -581,7 +602,11 @@ class WebSession:
                         last_type = "assistant"
                     log.append_text(block_id, data.get("text", ""))
             elif event.type == StreamEventType.TOOL_CALL_START:
-                if log is not None:
+                if self._is_ask_user(data.get("tool_name", "")):
+                    # 选择卡片由工具在等待回答时创建，不生成通用工具卡片。
+                    last_type = "choice"
+                    block_id = None
+                elif log is not None:
                     created = log.create({
                         "type": "tool",
                         "step": step,
@@ -595,7 +620,10 @@ class WebSession:
                     last_type = "tool"
                     block_id = None
             elif event.type == StreamEventType.TOOL_CALL_FINISH:
-                if log is not None:
+                if self._is_ask_user(data.get("tool_name", "")):
+                    last_type = "choice"
+                    block_id = None
+                elif log is not None:
                     key = str(data.get("tool_call_id", ""))
                     fields = {
                         "result": data.get("result", ""),
@@ -652,6 +680,95 @@ class WebSession:
             if status == "budget" else "已达步数上限，本轮结束"
         )
         log.create({"type": "notice", "text": notice})
+
+    # ---------------- 交互选择 ----------------
+    @staticmethod
+    def _is_ask_user(tool_name: object) -> bool:
+        """工具注册表大小写不敏感，会话层也按同一身份识别 AskUser。"""
+        return ASK_USER_TOOL_NAME.lower() == str(tool_name).strip().lower()
+
+    def _request_choice(self, question: str, options: list[str],
+                        allow_input: bool, source: str = "model") -> str:
+        """创建待答选择卡片并阻塞等待；返回用户答案或取消字符串。"""
+        log = self._event_log()
+        if log is None:
+            raise ChoiceError("没有可用的会话")
+        with self._lock:
+            event = log.create({
+                "type": "choice",
+                "source": source,
+                "question": question,
+                "options": list(options),
+                "allow_input": bool(allow_input),
+                "step": self._current_step,
+                "done": False,
+                "answer": None,
+            })
+            pending = _PendingChoice(
+                event_id=event["id"],
+                options=tuple(options),
+                allow_input=bool(allow_input),
+            )
+            self._pending_choices[event["id"]] = pending
+        try:
+            pending.event.wait()
+            return pending.result if pending.result is not None else CANCEL_TEXT
+        finally:
+            with self._lock:
+                self._pending_choices.pop(pending.event_id, None)
+
+    def answer_choice(self, choice_id: str, action: str,
+                      value: Optional[str] = None) -> dict:
+        """回答一次待答选择；更新卡片事件并唤醒运行线程。"""
+        with self._lock:
+            pending = self._pending_choices.get(choice_id)
+            if pending is None:
+                raise BusyError("该选择已结束或不存在")
+            result = self._resolve_choice(pending, action, value)
+            pending.result = result
+            log = self._event_log()
+            if log is not None:
+                log.update(choice_id, {"done": True, "answer": result})
+            self._pending_choices.pop(choice_id, None)
+            pending.event.set()
+        return {"ok": True}
+
+    @staticmethod
+    def _resolve_choice(pending: _PendingChoice, action: str,
+                        value: Optional[str]) -> str:
+        if action == "cancel":
+            return CANCEL_TEXT
+        if action == "select":
+            if not isinstance(value, str) or value not in pending.options:
+                raise ChoiceError("选择的选项无效")
+            return value
+        if action == "input":
+            if not pending.allow_input:
+                raise ChoiceError("该选择不允许自行输入")
+            if not isinstance(value, str):
+                raise ChoiceError("输入内容无效")
+            text = value.strip()
+            if not text:
+                raise ChoiceError("输入内容不能为空")
+            return text
+        raise ChoiceError("未知的选择动作")
+
+    def _cancel_pending_choices(self) -> None:
+        """本轮结束时兜底取消仍待答的选择，避免留下永久待答卡片。"""
+        with self._lock:
+            pending = list(self._pending_choices.values())
+            self._pending_choices.clear()
+            if not pending:
+                return
+            log = self._event_log()
+            for item in pending:
+                item.result = CANCEL_TEXT
+                if log is not None:
+                    log.update(item.event_id, {
+                        "done": True,
+                        "answer": CANCEL_TEXT,
+                    })
+                item.event.set()
 
     # ---------------- 会话内部辅助 ----------------
     def _ensure_session_for_chat(self, text: str) -> None:
@@ -843,7 +960,7 @@ class WebSession:
             ) from exc
 
     def _new_approval_handler(self) -> ApprovalHandler:
-        return WebApprovalHandler()
+        return WebApprovalHandler(AskUserTool(self._request_choice))
 
     def shutdown(self) -> None:
         """进程退出前收尾：关闭当前 agent 的 trace 文件。"""
