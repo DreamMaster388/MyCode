@@ -1,69 +1,38 @@
 """Skills 加载器
 
-实现渐进式披露机制：
-- Layer 1: Metadata（启动时加载，~100 tokens/skill）
-- Layer 2: SKILL.md body（按需加载，~2000+ tokens）
-- Layer 3: Resources（可选，按需）
+启动时扫描 `skills/` 下的元数据，按需读取 `SKILL.md` 正文；支持重新扫描。
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 import re
 import yaml
 from dataclasses import dataclass
 
+
 @dataclass
 class Skill:
-    """ 技能数据类 """
+    """技能数据类：元数据、正文与所在目录。"""
+
     name: str
     description: str
     body: str
     path: Path
     dir: Path
 
-    @property
-    def scripts(self) -> List[Path]:
-        """ 获取 scripts/ 目录下的所有文件 """
-        scripts_dir = self.dir / "scripts"
-        if not scripts_dir.exists():
-            return []
-        return [f for f in scripts_dir.rglob("*") if f.is_file()]
-
-    @property
-    def references(self) -> List[Path]:
-        """ 获取 references/ 目录下的所有文件"""
-        references_dir = self.dir / "references"
-        if not references_dir.exists():
-            return []
-        return [f for f in references_dir.rglob("*") if f.is_file()]
 
 class SkillLoader:
-    """
-    技能加载器
-
-    特性：
-    - 启动时仅加载元数据
-    - 按需加载完整技能
-    - 扫描 skills/ 目录
-    - 支持热重载
+    """技能加载器。
 
     使用示例：
-    loader = SkillLoader(skills_dir=Path("skills"))
-    # 获取所有技能描述
-    descriptions = loader.get_descriptions()
-    # 按需加载完整技能
-    skill = loader.get_skill("pdf")
+    loader = SkillLoader(skills_dir=Path(".agents/skills"))
+    skill = loader.get_skill("grill")
     print(skill.body)
     """
 
     def __init__(self, skills_dir: Path):
-        """初始化技能加载器
-
-        Args:
-            skills_dir: 技能目录路径
-        """
+        """初始化技能加载器并扫描元数据。"""
         self.skills_dir = Path(skills_dir)
-        self.skills_dir.mkdir(parents=True, exist_ok=True)
 
         # 完整技能缓存
         self.skills_cache: Dict[str, Skill] = {}
@@ -71,41 +40,50 @@ class SkillLoader:
         # 仅元数据缓存（启动时加载）
         self.metadata_cache: Dict[str, Dict] = {}
 
-        # 启动时扫描并加载元数据
         self._scan_skills()
 
     def _scan_skills(self):
-        """ 扫描 skills/ 目录，加载元数据 """
-        for skill_dir in self.skills_dir.iterdir():
-            if not skill_dir.is_dir():
-                continue
+        """扫描 skills/ 目录，加载元数据；目录缺失或不可读时视为没有技能。"""
+        try:
+            entries = sorted(self.skills_dir.iterdir(), key=lambda item: item.name)
+        except OSError:
+            return
 
-            skill_md = skill_dir / "SKILL.md"
-            if not skill_md.exists():
-                continue
+        for skill_dir in entries:
+            try:
+                if not skill_dir.is_dir():
+                    continue
 
-            # 只读取 frontmatter(元数据)
-            metadata = self._parse_frontmatter_only(skill_md)
+                skill_md = skill_dir / "SKILL.md"
+                if not skill_md.exists():
+                    continue
+
+                # 只读取 frontmatter（元数据）
+                metadata = self._parse_frontmatter_only(skill_md)
+            except OSError:
+                continue
             if not metadata:
                 continue
 
-            name = metadata.get("name", skill_dir.name)
+            name = metadata.get("name")
+            description = metadata.get("description")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if not isinstance(description, str) or not description.strip():
+                continue
+            if name in self.metadata_cache:
+                # 同名技能按目录名排序取第一个，其余忽略。
+                continue
+
             self.metadata_cache[name] = {
                 "name": name,
-                "description": metadata.get("description", ""),
-                "path": skill_dir,
-                "dir": skill_dir
+                "description": description,
+                "path": skill_md,
+                "dir": skill_dir,
             }
 
     def _parse_frontmatter_only(self, path: Path) -> Optional[Dict]:
-        """仅解析 YAML frontmatter
-
-        Args:
-            path: SKILL.md 文件路径
-
-        Returns:
-            解析后的元数据字典，如果解析失败则返回 None
-        """
+        """仅解析 YAML frontmatter；解析失败返回 None。"""
         try:
             content = path.read_text(encoding="utf-8")
         except Exception:
@@ -119,10 +97,12 @@ class SkillLoader:
 
         yaml_str = match.group(1)
 
-        # 解析 YAML
         try:
-            metadata = yaml.safe_load(yaml_str) or {}
+            metadata = yaml.safe_load(yaml_str)
         except yaml.YAMLError:
+            return None
+
+        if not isinstance(metadata, dict):
             return None
 
         # 验证必须字段
@@ -131,32 +111,8 @@ class SkillLoader:
 
         return metadata
 
-    def get_descriptions(self) -> str:
-        """获取所有技能的元数据描述（用于系统提示词）
-
-        Returns:
-            格式化的技能描述列表
-        """
-
-        if not self._scan_skills():
-            return "(暂无可用条约)"
-
-        return "\n".join(
-            f"- {name}: {skill['description']}"
-            for name, skill in self.metadata_cache.items()
-        )
-
     def get_skill(self, name: str) -> Optional[Skill]:
-        """
-        按需加载完整技能
-
-        Args:
-            name: 技能名称
-
-        Returns:
-            Skill 对象，如果不存在则返回 None
-        """
-
+        """按需加载完整技能；不存在或读取失败时返回 None。"""
         # 检查缓存
         if name in self.skills_cache:
             return self.skills_cache[name]
@@ -174,7 +130,7 @@ class SkillLoader:
             return None
 
         # 提取 frontmatter 和 body
-        match = re.match(r'^---\s*\n(.*?)\n---\s*\n(.*)$', content, re.DOTALL)
+        match = re.match(r'^---\s*\n(.*?)\n---\s*\n?(.*)$', content, re.DOTALL)
 
         if not match:
             return None
@@ -183,34 +139,31 @@ class SkillLoader:
 
         # 解析 frontmatter（验证一致性）
         try:
-            parsed_metadata = yaml.safe_load(frontmatter) or {}
+            parsed_metadata = yaml.safe_load(frontmatter)
         except yaml.YAMLError:
             return None
 
-        # 创建 Skill 对象
+        if not isinstance(parsed_metadata, dict):
+            return None
+
         skill = Skill(
             name=parsed_metadata.get("name", name),
             description=parsed_metadata.get("description", ""),
             body=body.strip(),
             path=metadata["path"],
-            dir=metadata["dir"]
+            dir=metadata["dir"],
         )
+
+        if not skill.body:
+            return None
 
         # 缓存
         self.skills_cache[name] = skill
 
         return skill
 
-    def list_skills(self) -> List[str]:
-        """列出所有可用技能
-
-        Returns:
-            技能名称列表
-        """
-        return list(self.metadata_cache.keys())
-
     def reload(self):
-        """重新扫描技能目录（热重载）"""
+        """重新扫描技能目录；新增、修改、删除在下次读取时生效。"""
         self.skills_cache.clear()
         self.metadata_cache.clear()
         self._scan_skills()

@@ -56,11 +56,6 @@ class Config(BaseModel):
     trace_sanitize: bool = True  # 是否脱敏敏感信息
     trace_html_include_raw_response: bool = False  # HTML 是否包含原始响应
 
-    # Skills 知识外化配置
-    skills_enabled: bool = True  # 是否启用 Skills 系统
-    skills_dir: str = "skills"  # Skills 目录路径
-    skills_auto_register: bool = True  # 是否自动注册 SkillTool
-
     # 熔断器配置
     circuit_enabled: bool = True  # 是否启用熔断器
     circuit_failure_threshold: int = 3  # 连续失败多少次后熔断

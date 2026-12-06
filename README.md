@@ -218,7 +218,11 @@ python -m agents
 - 右侧权限面板查看、添加、删除工作区外的读、写目录；
 - 模型需要拍板或越界访问时，对话区出现选择卡片；点选项、输入短文本或取消即可回答；
 - 消息、思考、正文与工具调用在对话区流式显示；
-- 输入框里的 `/xxx` 只显示未知命令，不进入对话。
+- 输入 `/技能名 请求` 调用启动目录 `.agents/skills` 下的技能；请求可为空或跨多行，技能正文会拼在请求前交给模型，页面与会话标题仍显示原文；
+- 其余 `/xxx` 仍只显示未知命令，不进入对话；输入 `/` 不弹补全菜单；
+- 技能目录不自动授权读取，模型读取其中的 `scripts/`、`references/` 时走现有权限审批。
+
+技能放在启动目录的 `.agents/skills/<目录>/SKILL.md`，frontmatter 至少要有 `name` 与 `description`，命令名取 `name`。名字区分大小写，只识别消息首段；每次调用前重扫目录，新增或修改 `SKILL.md` 后下一条命令即生效。同名技能按目录名排序取第一个，坏文件会被跳过。
 
 `/mode`、`/allow` 已移除；模式与权限路径按会话保存在当前进程内存中，重启回默认。
 
@@ -260,7 +264,8 @@ python -m pytest test/
 - 文件工具的读写鉴权与一次性/永久批准；
 - Landlock 启动器、读写围栏、后端选择；
 - Bash 在围栏内的执行与拒绝识别；
-- Web 模式/权限契约、历史管理与补丁提取。
+- Web 模式/权限契约、历史管理与补丁提取；
+- 技能命令的命中、注入、热更新与坏技能容错。
 
 沙箱相关集成用例需要 Linux Landlock 支持。
 
@@ -292,9 +297,9 @@ python -m pytest test/
 | `agents/agent/` | `SimpleAgent`、`ReActAgent`、`ReflectionAgent`、`PlanSolveAgent` 四种 Agent 实现 |
 | `agents/core/` | `exceptions.py`、`lifecycle.py`、`llm_error.py`、`session_store.py`、`streaming.py` 等基础协议与运行时 |
 | `agents/observability/` | `trace_logger.py`，JSONL / HTML trace 记录 |
-| `agents/skill/` | `loader.py`，技能加载与渐进式披露 |
+| `agents/skill/` | `loader.py`，技能加载（供技能命令使用） |
 | `agents/tools/` | `circuit_breaker.py`、`errors.py`、`response.py` 等工具基础设施 |
-| `agents/tools/builtin/` | `calculator.py`、`devlog_tool.py`、`skill_tool.py`、`task_tool.py`、`todowrite_tool.py` 等通用工具 |
+| `agents/tools/builtin/` | `calculator.py`、`devlog_tool.py`、`task_tool.py`、`todowrite_tool.py` 等通用工具 |
 | 工程基础 | `.env.example`、原始依赖声明等 |
 
 ### 本项目完全自研
@@ -317,8 +322,8 @@ python -m pytest test/
 
 | 文件 | 改动内容 |
 | --- | --- |
-| `agents/core/agent.py` | 接入 `ModeGuard`；接入 `HistoryManager` 与 `ContextBuilder`；移除工具输出截断组件 |
-| `agents/core/config.py` | 三个上下文治理模块开关、窗口/阈值、裁剪参数与摘要保留轮数配置；删除旧摘要/截断配置 |
+| `agents/core/agent.py` | 接入 `ModeGuard`；接入 `HistoryManager` 与 `ContextBuilder`；移除工具输出截断组件与技能工具自动注册 |
+| `agents/core/config.py` | 三个上下文治理模块开关、窗口/阈值、裁剪参数与摘要保留轮数配置；删除旧摘要/截断配置与技能开关 |
 | `agents/core/message.py` | 增加历史 id、`tool_call_id`、`tool_calls`、摘要 `replace` 完整 id 列表，以及 LLM 字典互转 |
 | `agents/context/history.py` | 重构为只追加历史存储；token 计量迁到 builder，摘要/上下文组装迁出 |
 | `agents/context/builder.py` | 重写为 `ContextBuilder`：上下文组装、token 计量、截断与摘要编排；召回改由 `Recall` 工具承担 |
@@ -331,10 +336,12 @@ python -m pytest test/
 | `agents/core/llm_response.py` | 新增流式 chunk 类型、工具调用结构、`reasoning_content` |
 | `agents/tools/base.py` | 新增 `access_kind` / `path_params` 能力元数据与 `brief()` 结果摘要 |
 | `agents/tools/registry.py` | 工具名大小写不敏感索引、查找、注销与熔断器键归一 |
-| `agents/tools/tool_filter.py` | 只读/全量/自定义过滤器改为大小写不敏感 |
-| `agents/tools/builtin/__init__.py` | 导出 `BashTool`、`GrepTool`、`GlobTool`、`RecallTool` |
+| `agents/tools/tool_filter.py` | 只读/全量/自定义过滤器改为大小写不敏感，移除技能工具白名单 |
+| `agents/tools/builtin/__init__.py` | 导出 `BashTool`、`GrepTool`、`GlobTool`、`RecallTool`，移除 `SkillTool` 导出 |
 | `agents/tools/builtin/recall_tool.py` | 历史召回工具：按 `HistoryManager` 下标取回原文或内容切片，不接入沙箱与 `ModeGuard` |
 | `agents/tools/builtin/file_tools.py` | Read/Write/Edit/MultiEdit 接入路径身份、读写鉴权、审批与派生路径二次围栏 |
+| `agents/skill/loader.py` | 改为技能命令加载器：按 frontmatter `name` 扫描、按需读取正文、每次调用重扫，处理同名与坏文件 |
+| `agents/tools/builtin/skill_tool.py` | 删除；技能改由斜杠命令注入 |
 | `main.py` | 从 `SimpleAgent` 改为 `CodeAgent` 流式入口；注册命令、模式守卫与工具策略 |
 | `requirements.txt` | 调整依赖下限，移除 `tiktoken`，补充 `PyYAML`，测试/评测依赖标注为可选 |
 | `.gitignore` | 增加运行日志、评测产物、`.opencode/`、临时文件等忽略项 |
