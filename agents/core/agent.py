@@ -20,7 +20,6 @@ class Agent(ABC):
     - ContextBuilder: 上下文组装与 token 计量
     - TraceLogger: 可观测性（JSONL + HTML）
     - ToolRegistry: 工具管理（可选）
-    - SkillLoader: 知识外化（可选）
 
     向后兼容：
     - self._history 属性仍然可用（通过 property 代理）
@@ -74,21 +73,6 @@ class Agent(ABC):
                     "config": self.config.model_dump()
                 }
             )
-
-        # 新增：Skills 知识外化组件
-        from pathlib import Path
-        from ..skill.loader import SkillLoader
-
-        self.skill_loader: Optional[SkillLoader] = None
-        if self.config.skills_enabled:
-            skills_path = Path(self.config.skills_dir)
-            self.skill_loader = SkillLoader(skills_dir=skills_path)
-
-            # 自动注册 SkillTool
-            if self.config.skills_auto_register and self.tool_registry:
-                from ..tools.builtin.skill_tool import SkillTool
-                skill_tool = SkillTool(skill_loader=self.skill_loader)
-                self.tool_registry.register_tool(skill_tool)
 
         # 会话元数据
         from datetime import datetime

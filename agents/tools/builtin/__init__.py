@@ -9,7 +9,6 @@ HelloAgents框架的内置工具集合，包括：
 - TodoWriteTool: 任务列表管理工具（进度管理）
 - DevLogTool: 开发日志工具（决策记录）
 - TaskTool: 子代理工具
-- SkillTool: 技能加载工具
 - RecallTool: 历史召回工具
 """
 
@@ -18,7 +17,6 @@ from .file_tools import ReadTool, WriteTool, EditTool, MultiEditTool
 from .todowrite_tool import TodoWriteTool, TodoItem, TodoList
 from .devlog_tool import DevLogTool, DevLogEntry, DevLogStore, CATEGORIES
 from .task_tool import TaskTool
-from .skill_tool import SkillTool
 from .bash_tool import BashTool
 from .grep_tool import GrepTool
 from .glob_tool import GlobTool
@@ -38,7 +36,6 @@ __all__ = [
     "DevLogStore",
     "CATEGORIES",
     "TaskTool",
-    "SkillTool",
     "BashTool",
     "GrepTool",
     "GlobTool",

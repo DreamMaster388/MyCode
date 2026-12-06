@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from ..core.approval import ApprovalHandler
 from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from ..fs import FsTarget, PathError, is_within, resolve_path
+from ..skill.loader import SkillLoader
 from .approval import WebApprovalHandler
 from .ask_user_tool import ASK_USER_TOOL_NAME, CANCEL_TEXT, AskUserTool
 from .config import DEFAULT_PORT, HOST
@@ -106,6 +108,7 @@ class WebSession:
         self._event_epoch = 0
         self._lock = threading.RLock()
         self._registry = self._build_registry()
+        self._skill_loader = SkillLoader(self.startup_dir / ".agents" / "skills")
         self._sessions: dict[Path, list[SessionRecord]] = {}
         self._current_session: Optional[SessionRecord] = None
         self._pending_choices: dict[str, _PendingChoice] = {}
@@ -515,7 +518,7 @@ class WebSession:
 
     # ---------------- 对话 ----------------
     def submit(self, text: str) -> None:
-        """提交一条消息：命令直接执行，否则在后台线程跑一轮 agent。"""
+        """提交一条消息：技能命令先展开，命令直接执行，否则在后台线程跑一轮 agent。"""
         raw = (text or "").strip()
         if not raw:
             raise WorkspaceError("消息不能为空")
@@ -524,14 +527,34 @@ class WebSession:
                 raise BusyError("请先选择工作区")
             if self._running:
                 raise BusyError("正在运行，请等本轮结束后再提交")
-            is_command = self._registry.is_command(raw)
-            if not is_command:
+            skill, request = self._find_skill(raw)
+            if skill is not None:
+                run_text = _expand_skill(skill, request)
                 self._ensure_session_for_chat(raw)
+            else:
+                run_text = raw
+                is_command = self._registry.is_command(raw)
+                if not is_command:
+                    self._ensure_session_for_chat(raw)
             self._record_event({"type": "user", "text": raw})
             self._running = True
         self._bump_state()
-        threading.Thread(target=self._run_worker, args=(raw,), daemon=True,
+        threading.Thread(target=self._run_worker, args=(run_text,), daemon=True,
                          name="web-run").start()
+
+    def _find_skill(self, text: str):
+        """解析首段 `/name`；命中返回 (skill, request)，否则 (None, "")。"""
+        match = re.match(r"^/(\S+)(?:\s+(.*))?$", text, re.DOTALL)
+        if match is None:
+            return None, ""
+        name = match.group(1)
+        request = (match.group(2) or "").strip()
+        try:
+            self._skill_loader.reload()
+            skill = self._skill_loader.get_skill(name)
+        except Exception:
+            skill = None
+        return skill, request
 
     def _run_worker(self, text: str) -> None:
         """执行命令或一轮 agent，并在结束时复位运行状态。"""
@@ -1002,6 +1025,12 @@ def _make_title(text: str) -> str:
     if len(flat) > 30:
         return flat[:30] + "…"
     return flat
+
+
+def _expand_skill(skill, request: str) -> str:
+    """把技能正文包进标签，请求非空时用空行接在后面。"""
+    block = f'<skill name="{skill.name}" dir="{skill.dir}">{skill.body}</skill>'
+    return f"{block}\n\n{request}" if request else block
 
 
 def _default_builder() -> AgentBuilder:

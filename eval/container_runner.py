@@ -118,7 +118,6 @@ def build_agent(
 
     common = dict(
         trace_enabled=False,
-        skills_enabled=False,
         subagent_enabled=False,
         todowrite_enabled=False,
         devlog_enabled=False,

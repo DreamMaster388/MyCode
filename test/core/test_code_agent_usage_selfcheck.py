@@ -51,7 +51,7 @@ def _agent(max_steps=1):
         llm=FakeLLM(),
         tool_registry=ToolRegistry(),
         max_steps=max_steps,
-        config=Config(trace_enabled=False, skills_enabled=False, subagent_enabled=False,
+        config=Config(trace_enabled=False, subagent_enabled=False,
                       todowrite_enabled=False, devlog_enabled=False),
     )
 

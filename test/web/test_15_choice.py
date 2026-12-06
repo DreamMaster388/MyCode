@@ -143,7 +143,6 @@ def test_agent_sends_options_as_string_array_schema():
         llm=llm,
         config=Config(
             trace_enabled=False,
-            skills_enabled=False,
             subagent_enabled=False,
             todowrite_enabled=False,
             devlog_enabled=False,
@@ -242,7 +241,6 @@ def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
         llm=llm,
         config=Config(
             trace_enabled=False,
-            skills_enabled=False,
             subagent_enabled=False,
             todowrite_enabled=False,
             devlog_enabled=False,
