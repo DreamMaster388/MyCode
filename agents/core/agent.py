@@ -176,6 +176,8 @@ class Agent(ABC):
                     "type": self._map_parameter_type(param.type),
                     "description": param.description or ""
                 }
+                if properties[param.name]["type"] == "array":
+                    properties[param.name]["items"] = {"type": "string"}
                 if param.default is not None:
                     properties[param.name]["default"] = param.default
                 if getattr(param, "required", True):
