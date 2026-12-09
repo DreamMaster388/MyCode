@@ -22,8 +22,10 @@ def _policy(ws):
     return build_policy(SandboxMode.WORKSPACE_WRITE, str(ws))
 
 
-def _read(ws, path):
-    return ReadTool(project_root=str(ws), policy=_policy(ws)).run({"path": path})
+def _read(ws, path, **params):
+    return ReadTool(project_root=str(ws), policy=_policy(ws)).run(
+        {"path": path, **params}
+    )
 
 
 def test_read_strips_bom(sandbox):
@@ -56,6 +58,23 @@ def test_read_non_utf8_rejected(sandbox):
 
     assert resp.status is ToolStatus.ERROR
     assert resp.error_info["code"] == "BINARY_FILE"
+
+
+def test_read_divides_lines_only_on_line_breaks(sandbox):
+    """\\f 等字符不是行尾；行数与 offset 必须和旧实现一致。"""
+    ws = sandbox
+    (ws / "page.py").write_bytes(b"title\n\x0c\nbody\n")
+
+    resp = _read(ws, "page.py")
+
+    assert resp.status is ToolStatus.SUCCESS
+    assert resp.data["total_lines"] == 3
+    assert resp.data["content"] == "title\n\x0c\nbody\n"
+
+    paged = _read(ws, "page.py", offset=1, limit=1)
+    assert paged.status is ToolStatus.SUCCESS
+    assert paged.data["lines"] == 1
+    assert paged.data["content"] == "\x0c\n"
 
 
 def test_read_result_has_no_metadata_fields(sandbox):

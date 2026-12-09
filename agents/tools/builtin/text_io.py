@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
-from typing import Tuple
+import re
+from typing import List, Tuple
 
 BOM = "\ufeff"
 _UTF8_BOM_BYTES = b"\xef\xbb\xbf"
+_LINE_BREAK = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 
 
 class NotUtf8Text(Exception):
@@ -46,6 +48,15 @@ def encode_text(text: str, has_bom: bool) -> bytes:
 def detect_newline(text: str) -> str:
     """探测文本使用的换行风格; 找不到 \r\n 时按 \n 处理。"""
     return "\r\n" if "\r\n" in text else "\n"
+
+
+def split_lines(text: str) -> List[str]:
+    """按 \r\n、\r、\n 切行并保留原行尾。
+
+    与 str.splitlines 不同, 不把 \f、\v、\x1c-\x1e、\x85、U+2028 等
+    其它字符当行尾, 保证行号与旧实现一致。
+    """
+    return _LINE_BREAK.findall(text)
 
 
 def apply_newline(text: str, newline: str) -> str:

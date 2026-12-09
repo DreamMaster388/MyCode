@@ -33,6 +33,7 @@ from .text_io import (
     decode_text,
     detect_newline,
     encode_text,
+    split_lines,
 )
 
 if TYPE_CHECKING:
@@ -128,15 +129,18 @@ class ReadTool(Tool, _FsTool):
             if full_path.is_dir():
                 return self._list_directory(path, full_path)
 
-            # 读取文件: 严格 UTF-8 解码, BOM 对模型隐藏
+            # 读取文件: 严格 UTF-8 解码, BOM 对模型隐藏。
+            # 与写工具共用路径锁, 避免在写入过程中读到空或半截内容。
+            with path_lock(str(full_path)):
+                raw = full_path.read_bytes()
             try:
-                _has_bom, text = decode_text(full_path.read_bytes())
+                _has_bom, text = decode_text(raw)
             except NotUtf8Text:
                 return ToolResponse.error(
                     code=ToolErrorCode.BINARY_FILE,
                     message=f"文件 '{path}' 不是 UTF-8 文本，无法读取"
                 )
-            lines = text.splitlines(keepends=True)
+            lines = split_lines(text)
 
             # 应用 offset 和 limit
             total_lines = len(lines)

@@ -148,6 +148,42 @@ def test_concurrent_writes_do_not_interleave(sandbox):
     assert (ws / "a.txt").read_bytes().decode() in payloads.values()
 
 
+def test_read_never_sees_partial_write(sandbox):
+    """读与写共用路径锁：读到的只能是写入前或写入后的完整内容。"""
+    ws, _ = sandbox
+    complete = "W" * 200_000
+    (ws / "a.txt").write_bytes(b"seed")
+    bad_reads = []
+    errors = []
+    stop = threading.Event()
+
+    def reader():
+        tool = ReadTool(project_root=str(ws), policy=_policy(ws))
+        while not stop.is_set():
+            resp = tool.run({"path": "a.txt"})
+            if resp.status is not ToolStatus.SUCCESS:
+                errors.append(resp.text)
+                continue
+            if resp.data["content"] not in ("seed", complete):
+                bad_reads.append(len(resp.data["content"]))
+
+    def writer():
+        tool = WriteTool(project_root=str(ws), policy=_policy(ws))
+        for _ in range(20):
+            resp = tool.run({"path": "a.txt", "content": complete})
+            if resp.status is not ToolStatus.SUCCESS:
+                errors.append(resp.text)
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    writer()
+    stop.set()
+    thread.join()
+
+    assert errors == []
+    assert bad_reads == []
+
+
 # ---------------- 授权不回归 ----------------
 
 def test_write_outside_denied(sandbox):
