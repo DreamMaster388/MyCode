@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -56,7 +57,7 @@ class PermissionIn(BaseModel):
 class ChoiceIn(BaseModel):
     id: str
     action: str
-    value: str | None = None
+    answers: list[Any] | None = None
 
 
 def create_app(session: WebSession) -> FastAPI:
@@ -122,7 +123,7 @@ def create_app(session: WebSession) -> FastAPI:
     @app.post("/api/choice")
     def answer_choice(payload: ChoiceIn) -> dict:
         return _translate(
-            lambda: session.answer_choice(payload.id, payload.action, payload.value)
+            lambda: session.answer_choice(payload.id, payload.action, payload.answers)
         )
 
     @app.get("/api/stream")

@@ -33,6 +33,7 @@ class ToolErrorCode:
     # 状态相关错误
     CONFLICT = "CONFLICT"  # 冲突（如乐观锁冲突）
     CIRCUIT_OPEN = "CIRCUIT_OPEN"  # 熔断器开启，拒绝执行
+    USER_CANCELLED = "USER_CANCELLED"  # 用户主动取消，不是工具失败
 
     # 网络相关错误
     NETWORK_ERROR = "NETWORK_ERROR"  # 网络请求失败

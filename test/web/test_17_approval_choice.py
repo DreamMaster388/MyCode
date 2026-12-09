@@ -1,23 +1,34 @@
 """17 审批复用 AskUser 的契约（Seam A）。"""
+import json
+
 import pytest
 
 from agents.core.approval import ApprovalDecision, ApprovalRequest
 from agents.fs import AccessKind, resolve_path
+from agents.tools.errors import ToolErrorCode
 from agents.tools.response import ToolResponse
 from agents.web.approval import WebApprovalHandler
-from agents.web.ask_user_tool import CANCEL_TEXT
+from agents.web.ask_user_tool import USER_CANCELLED
 
 
 class FakeAskTool:
-    """记录审批参数并返回预设结果。"""
+    """记录审批参数并返回预设整批答案。"""
 
-    def __init__(self, answer="拒绝"):
+    def __init__(self, answer="拒绝", error=None):
         self.answer = answer
+        self.error = error
         self.calls = []
 
     def run(self, parameters, source="model"):
         self.calls.append((dict(parameters), source))
-        return ToolResponse.success(text=self.answer)
+        if self.error is not None:
+            return ToolResponse.error(code=self.error, message="cancelled")
+        question = parameters["questions"][0]["question"]
+        answers = [{"question": question, "answer": self.answer}]
+        return ToolResponse.success(
+            text=json.dumps({"answers": answers}, ensure_ascii=False),
+            data={"answers": answers},
+        )
 
 
 def _request(tmp_path, kind=AccessKind.READ, tool_name="Read", mode="build"):
@@ -38,7 +49,6 @@ def _request(tmp_path, kind=AccessKind.READ, tool_name="Read", mode="build"):
         ("仅本次", ApprovalDecision.ONCE),
         ("永久允许", ApprovalDecision.ALWAYS),
         ("拒绝", ApprovalDecision.DENY),
-        (CANCEL_TEXT, ApprovalDecision.DENY),
         ("未知值", ApprovalDecision.DENY),
     ],
 )
@@ -48,22 +58,30 @@ def test_handler_maps_options_to_decisions(tmp_path, answer, decision):
     assert handler.decide(_request(tmp_path)) is decision
 
 
-def test_handler_builds_question_and_forbids_free_input(tmp_path):
+def test_handler_treats_cancel_error_as_deny(tmp_path):
+    handler = WebApprovalHandler(FakeAskTool(error=USER_CANCELLED))
+
+    assert handler.decide(_request(tmp_path)) is ApprovalDecision.DENY
+
+
+def test_handler_builds_single_question_and_forbids_free_input(tmp_path):
     tool = FakeAskTool("拒绝")
     handler = WebApprovalHandler(tool)
 
     handler.decide(_request(tmp_path))
 
     parameters, source = tool.calls[0]
-    question = parameters["question"]
+    questions = parameters["questions"]
+    assert len(questions) == 1
+    question = questions[0]["question"]
     assert "Read" in question
     assert "读取" in question
     assert str(tmp_path / "outside" / "secret.txt") in question
     assert "永久允许将放行目录" in question
     assert str(tmp_path / "outside") in question
     assert "当前模式: build" in question
-    assert parameters["options"] == ["仅本次", "永久允许", "拒绝"]
-    assert parameters["allow_input"] is False
+    assert questions[0]["options"] == ["仅本次", "永久允许", "拒绝"]
+    assert questions[0]["allow_input"] is False
     assert source == "approval"
 
 
@@ -73,7 +91,7 @@ def test_handler_write_question_uses_write_label(tmp_path):
 
     handler.decide(_request(tmp_path, AccessKind.WRITE, "Write"))
 
-    question = tool.calls[0][0]["question"]
+    question = tool.calls[0][0]["questions"][0]["question"]
     assert "写入" in question
     assert "Write" in question
 
@@ -90,3 +108,11 @@ def test_handler_exception_stays_fail_closed(tmp_path):
     assert WebApprovalHandler(BrokenTool()).decide(
         _request(tmp_path)
     ) is ApprovalDecision.DENY
+
+
+def test_handler_unknown_error_is_deny(tmp_path):
+    handler = WebApprovalHandler(
+        FakeAskTool(error=ToolErrorCode.EXECUTION_ERROR)
+    )
+
+    assert handler.decide(_request(tmp_path)) is ApprovalDecision.DENY

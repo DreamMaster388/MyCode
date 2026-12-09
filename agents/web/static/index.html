@@ -63,6 +63,14 @@
   .choice-submit:disabled { background: #d5d5d5; border-color: #d5d5d5; cursor: not-allowed; }
   .choice-cancel { border: 1px solid #ccc; background: #fff; color: #666; border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
   .choice-cancel:disabled { opacity: .6; cursor: not-allowed; }
+  .choice-question-block + .choice-question-block { border-top: 1px dashed #e2e2e2; margin-top: 8px; padding-top: 8px; }
+  .choice-option.selected { background: #dce8ff; border-color: #1b4f9c; }
+  .choice-badge { margin-left: 6px; color: #a06000; font-size: 11px; }
+  .choice-footer { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .choice-footer .choice-cancel { margin-right: auto; }
+  .choice-answer-row + .choice-answer-row { margin-top: 6px; }
+  .choice-answer-question { font-size: 12px; color: #666; margin-bottom: 2px; }
+  .choice-answer-value { font-size: 12px; color: #333; }
   .choice-answer { font-size: 12px; color: #555; }
   .event.choice.approval .choice-answer { color: #8a5a00; }
   .choice-error { color: #c0392b; font-size: 12px; margin-top: 6px; }
@@ -168,6 +176,11 @@
   .choice-submit { background: #0e639c; border-color: #0e639c; }
   .choice-submit:disabled { background: #3c3c3c; border-color: #3c3c3c; color: #8a8a8a; }
   .choice-cancel { background: #2d2d30; border-color: #3c3c3c; color: #c8c8c8; }
+  .choice-question-block + .choice-question-block { border-top-color: #3c3c3c; }
+  .choice-option.selected { background: #0e639c; border-color: #1177bb; }
+  .choice-badge { color: #d7ba7d; }
+  .choice-answer-question { color: #a8a8a8; }
+  .choice-answer-value { color: #e8e8e8; }
   .choice-answer { color: #c8c8c8; }
   .event.choice.approval .choice-answer { color: #d7ba7d; }
   .choice-error { color: #f48771; }
@@ -353,7 +366,6 @@ let lastStep = null;
 let replaying = false;
 let permissionsScope = null;
 const eventNodes = new Map();
-const CHOICE_CANCEL_TEXT = '用户取消了选择';
 const choiceSubmitting = new Set();
 
 function setStatus(text) { statusEl.textContent = text; }
@@ -558,6 +570,13 @@ function makeEventNode(event) {
   return wrap;
 }
 
+function splitRecommendedLabel(label) {
+  const text = typeof label === 'string' ? label : '';
+  const match = /^(.*?)\s*\((?:Recommended|推荐)\)\s*$/i.exec(text);
+  if (!match) return { text, recommended: false };
+  return { text: match[1], recommended: true };
+}
+
 function makeChoiceNode(event) {
   const wrap = document.createElement('div');
   wrap.className = `event choice${event.source === 'approval' ? ' approval' : ''}`;
@@ -567,81 +586,157 @@ function makeChoiceNode(event) {
   const label = document.createElement('div');
   label.className = 'choice-label';
   label.textContent = event.source === 'approval' ? '权限审批' : '需要你的选择';
-  const question = document.createElement('div');
-  question.className = 'choice-question';
-  question.textContent = event.question || '';
-  wrap.append(label, question);
+  wrap.append(label);
 
   if (event.done) {
     const answer = document.createElement('div');
     answer.className = 'choice-answer';
-    const cancelled = event.answer === CHOICE_CANCEL_TEXT;
-    answer.textContent = cancelled ? '已取消' : `已选择：${event.answer ?? ''}`;
+    if (event.cancelled) {
+      answer.textContent = '已取消';
+    } else {
+      (event.answers || []).forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'choice-answer-row';
+        const question = document.createElement('div');
+        question.className = 'choice-answer-question';
+        question.textContent = item.question || '';
+        const value = document.createElement('div');
+        value.className = 'choice-answer-value';
+        value.textContent = `回答：${item.answer || ''}`;
+        row.append(question, value);
+        answer.append(row);
+      });
+    }
     wrap.append(answer);
     return wrap;
   }
 
-  const options = document.createElement('div');
-  options.className = 'choice-options';
-  (event.options || []).forEach((option) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'choice-option';
-    button.textContent = option;
-    button.onclick = () => submitChoice(event.id, 'select', option, wrap);
-    options.append(button);
+  const questions = event.questions || [];
+  const drafts = questions.map((questionInfo) => {
+    const first = (questionInfo.options || [])[0];
+    if (
+      event.source !== 'approval'
+      && typeof first === 'string'
+      && splitRecommendedLabel(first).recommended
+    ) {
+      return { selected: first, custom: '' };
+    }
+    return { selected: '', custom: '' };
   });
-  wrap.append(options);
+  const submit = document.createElement('button');
+  submit.type = 'button';
+  submit.className = 'choice-submit';
+  submit.textContent = '提交';
+  submit.disabled = true;
 
-  if (event.allow_input) {
-    const row = document.createElement('div');
-    row.className = 'choice-input-row';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'choice-input';
-    input.placeholder = '输入你的回答，Enter 提交';
-    const submit = document.createElement('button');
-    submit.type = 'button';
-    submit.className = 'choice-submit';
-    submit.textContent = '提交';
-    submit.disabled = true;
-    const refresh = () => { submit.disabled = !input.value.trim(); };
-    input.addEventListener('input', refresh);
-    input.addEventListener('keydown', (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        if (!input.value.trim()) return;
-        submitChoice(event.id, 'input', input.value, wrap);
-      }
-    });
-    submit.onclick = () => {
-      if (!input.value.trim()) return;
-      submitChoice(event.id, 'input', input.value, wrap);
+  const refreshSubmit = () => {
+    submit.disabled = !drafts.every(
+      (draft) => Boolean(draft.selected) || Boolean(draft.custom.trim())
+    );
+  };
+  wrap._refreshChoiceSubmit = refreshSubmit;
+
+  questions.forEach((questionInfo, index) => {
+    const block = document.createElement('div');
+    block.className = 'choice-question-block';
+    const question = document.createElement('div');
+    question.className = 'choice-question';
+    question.textContent = questionInfo.question || '';
+    block.append(question);
+
+    let input = null;
+    const clearSelected = () => {
+      block.querySelectorAll('.choice-option.selected').forEach((button) => {
+        button.classList.remove('selected');
+      });
     };
-    row.append(input, submit);
-    wrap.append(row);
-  }
 
+    if ((questionInfo.options || []).length) {
+      const options = document.createElement('div');
+      options.className = 'choice-options';
+      questionInfo.options.forEach((option, optionIndex) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'choice-option';
+        const display = splitRecommendedLabel(option);
+        const recommended = event.source !== 'approval'
+          && optionIndex === 0
+          && display.recommended;
+        button.textContent = recommended ? display.text : option;
+        if (recommended) {
+          button.classList.add('recommended');
+          const badge = document.createElement('span');
+          badge.className = 'choice-badge';
+          badge.textContent = '推荐';
+          button.append(badge);
+        }
+        if (drafts[index].selected === option) button.classList.add('selected');
+        button.onclick = () => {
+          drafts[index] = { selected: option, custom: '' };
+          if (input) input.value = '';
+          clearSelected();
+          button.classList.add('selected');
+          refreshSubmit();
+        };
+        options.append(button);
+      });
+      block.append(options);
+    }
+
+    if (questionInfo.allow_input) {
+      const row = document.createElement('div');
+      row.className = 'choice-input-row';
+      input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'choice-input';
+      input.placeholder = '输入你的回答';
+      input.addEventListener('input', () => {
+        drafts[index].custom = input.value;
+        if (input.value.trim()) {
+          drafts[index].selected = '';
+          clearSelected();
+        }
+        refreshSubmit();
+      });
+      input.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.isComposing || keyEvent.keyCode === 229) return;
+        if (keyEvent.key === 'Enter') {
+          keyEvent.preventDefault();
+          if (!submit.disabled) submit.click();
+        }
+      });
+      row.append(input);
+      block.append(row);
+    }
+    wrap.append(block);
+  });
+
+  const footer = document.createElement('div');
+  footer.className = 'choice-footer';
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'choice-cancel';
   cancel.textContent = '取消';
-  cancel.onclick = () => submitChoice(event.id, 'cancel', null, wrap);
-  wrap.append(cancel);
+  cancel.onclick = () => submitChoice(event.id, 'cancel', {}, wrap);
+  submit.onclick = () => {
+    const answers = drafts.map((draft, index) => ({
+      index,
+      answer: draft.selected || draft.custom.trim(),
+    }));
+    submitChoice(event.id, 'submit', { answers }, wrap);
+  };
+  footer.append(cancel, submit);
+  wrap.append(footer);
+  refreshSubmit();
   return wrap;
 }
 
 function setChoiceDisabled(wrap, disabled) {
   wrap.querySelectorAll('button, input').forEach((el) => { el.disabled = disabled; });
-  if (!disabled) {
-    const input = wrap.querySelector('.choice-input');
-    const submit = wrap.querySelector('.choice-submit');
-    if (input && submit) submit.disabled = !input.value.trim();
-  }
+  if (!disabled && wrap._refreshChoiceSubmit) wrap._refreshChoiceSubmit();
 }
 
-async function submitChoice(id, action, value, wrap) {
+async function submitChoice(id, action, extra, wrap) {
   if (!id || choiceSubmitting.has(id)) return;
   choiceSubmitting.add(id);
   setChoiceDisabled(wrap, true);
@@ -650,7 +745,7 @@ async function submitChoice(id, action, value, wrap) {
   try {
     await api('/api/choice', {
       method: 'POST',
-      body: JSON.stringify({ id, action, value }),
+      body: JSON.stringify({ id, action, ...extra }),
     });
   } catch (err) {
     const line = document.createElement('div');

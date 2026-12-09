@@ -30,9 +30,11 @@ class WebApprovalHandler:
         try:
             response = self.ask_tool.run(
                 {
-                    "question": self._question(request),
-                    "options": [ONCE_LABEL, ALWAYS_LABEL, DENY_LABEL],
-                    "allow_input": False,
+                    "questions": [{
+                        "question": self._question(request),
+                        "options": [ONCE_LABEL, ALWAYS_LABEL, DENY_LABEL],
+                        "allow_input": False,
+                    }],
                 },
                 source="approval",
             )
@@ -40,7 +42,13 @@ class WebApprovalHandler:
             return ApprovalDecision.DENY
         if response.status is not ToolStatus.SUCCESS:
             return ApprovalDecision.DENY
-        return _DECISIONS.get(response.text, ApprovalDecision.DENY)
+        answers = response.data.get("answers")
+        if not isinstance(answers, list) or len(answers) != 1:
+            return ApprovalDecision.DENY
+        item = answers[0]
+        if not isinstance(item, dict):
+            return ApprovalDecision.DENY
+        return _DECISIONS.get(item.get("answer"), ApprovalDecision.DENY)
 
     @staticmethod
     def _question(request: ApprovalRequest) -> str:

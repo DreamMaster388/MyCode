@@ -3,6 +3,7 @@ import time
 from collections import defaultdict
 from typing import Dict
 
+from .errors import ToolErrorCode
 from .response import ToolResponse, ToolStatus
 
 
@@ -80,6 +81,11 @@ class CircuitBreaker:
         """
 
         if not self.enabled:
+            return
+
+        # 用户主动取消不是工具失败，不计入熔断。
+        error_info = response.error_info or {}
+        if error_info.get("code") == ToolErrorCode.USER_CANCELLED:
             return
 
         # 判断是否是错误
