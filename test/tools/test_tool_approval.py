@@ -1,7 +1,7 @@
 """专用工具接入审批的单元测试。
 
 覆盖 Step 8: 六个路径型工具在可读/可写根之外请求审批; ONCE 只对本次调用
-有效(写操作含临时文件与 .backups), ALWAYS 扩展批准目录并对 bash 生效;
+有效(写操作为直接覆盖), ALWAYS 扩展批准目录并对 bash 生效;
 无 guard 时保持严格拒绝; bash 自身不审批。
 """
 import shutil
@@ -116,7 +116,7 @@ def test_read_deny_returns_approval_denied(sandbox):
 
 # ---------------- Write / Edit ----------------
 
-def test_write_once_allows_temp_and_backup(sandbox):
+def test_write_once_allows_write_and_does_not_leak_permit(sandbox):
     ws, outside = sandbox
     target = outside / "existing.txt"
     target.write_text("old", encoding="utf-8")
@@ -127,7 +127,6 @@ def test_write_once_allows_temp_and_backup(sandbox):
     first = tool.run({"path": str(target), "content": "new"})
     assert first.status is ToolStatus.SUCCESS, first.text
     assert target.read_text(encoding="utf-8") == "new"
-    assert (outside / ".backups").is_dir()
     assert guard.approved_write_roots == set()
 
     second = tool.run({"path": str(target), "content": "again"})
@@ -163,8 +162,8 @@ def test_write_always_syncs_policy_and_bash(sandbox):
     assert len(handler.requests) == 1
 
 
-def test_write_once_backup_does_not_leak_permit(sandbox):
-    """ONCE 的临时许可只属于本次调用, 不能带到下一次。"""
+def test_write_once_permit_does_not_leak_to_next_call(sandbox):
+    """ONCE 批准只属于本次调用, 不能带到下一次。"""
     ws, outside = sandbox
     target = outside / "existing.txt"
     target.write_text("old", encoding="utf-8")
@@ -173,8 +172,6 @@ def test_write_once_backup_does_not_leak_permit(sandbox):
     tool = _tool(WriteTool, ws, guard)
 
     assert tool.run({"path": str(target), "content": "new"}).status is ToolStatus.SUCCESS
-    # 调用结束后一次性许可已丢弃, 不能带到下一次。
-    assert tool._permit is None
 
     # 再次调用会重新授权; handler 无决策时默认拒绝。
     resp = tool.run({"path": str(target), "content": "again"})
@@ -182,7 +179,7 @@ def test_write_once_backup_does_not_leak_permit(sandbox):
     assert guard.approved_write_roots == set()
 
 
-def test_edit_once_allows_backup(sandbox):
+def test_edit_once_allows_write(sandbox):
     ws, outside = sandbox
     target = outside / "existing.txt"
     target.write_text("old", encoding="utf-8")
@@ -194,7 +191,6 @@ def test_edit_once_allows_backup(sandbox):
 
     assert resp.status is ToolStatus.SUCCESS, resp.text
     assert target.read_text(encoding="utf-8") == "new"
-    assert (outside / ".backups").is_dir()
 
 
 # ---------------- Grep / Glob ----------------

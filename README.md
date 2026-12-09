@@ -339,7 +339,7 @@ python -m pytest test/
 | `agents/tools/tool_filter.py` | 只读/全量/自定义过滤器改为大小写不敏感，移除技能工具白名单 |
 | `agents/tools/builtin/__init__.py` | 导出 `BashTool`、`GrepTool`、`GlobTool`、`RecallTool`，移除 `SkillTool` 导出 |
 | `agents/tools/builtin/recall_tool.py` | 历史召回工具：按 `HistoryManager` 下标取回原文或内容切片，不接入沙箱与 `ModeGuard` |
-| `agents/tools/builtin/file_tools.py` | Read/Write/Edit/MultiEdit 接入路径身份、读写鉴权、审批与派生路径二次围栏 |
+| `agents/tools/builtin/file_tools.py` | Read/Write/Edit 接入路径身份、读写鉴权与审批；写入为直接覆盖 + 路径串行化，保 BOM 与换行风格 |
 | `agents/skill/loader.py` | 改为技能命令加载器：按 frontmatter `name` 扫描、按需读取正文、每次调用重扫，处理同名与坏文件 |
 | `agents/tools/builtin/skill_tool.py` | 删除；技能改由斜杠命令注入 |
 | `main.py` | 从 `SimpleAgent` 改为 `CodeAgent` 流式入口；注册命令、模式守卫与工具策略 |
