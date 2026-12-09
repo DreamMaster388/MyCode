@@ -189,7 +189,7 @@ def test_write_inside_and_outside_unchanged(sandbox):
     assert not (outside / "x.txt").exists()
 
 
-def test_write_existing_file_still_backs_up(sandbox):
+def test_write_existing_file_overwrites_in_place(sandbox):
     ws, _ = sandbox
     target = ws / "out.txt"
     target.write_text("old", encoding="utf-8")
@@ -200,4 +200,4 @@ def test_write_existing_file_still_backs_up(sandbox):
 
     assert resp.status is ToolStatus.SUCCESS
     assert target.read_text(encoding="utf-8") == "new"
-    assert (ws / ".backups").is_dir()
+    assert not (ws / ".backups").exists()

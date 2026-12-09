@@ -25,9 +25,6 @@ class ToolRegistry:
         # 工具名大小写索引: 小写名 -> 注册时的规范名，用于大小写不敏感查找。
         self._name_index: dict[str, str] = {}
 
-        # 文件元数据缓存(用于乐观锁机制)
-        self.read_metadata_cache: Dict[str, Dict[str, Any]] = {}
-
         # 熔断器（默认启用）
         self.circuit_breaker = circuit_breaker or CircuitBreaker()
 
@@ -286,40 +283,7 @@ class ToolRegistry:
         self._name_index.clear()
         print("🧹 所有工具已清空。")
 
-    # ==================== 乐观锁机制支持 ====================
-
-    def cache_read_metadata(self, file_path: str, metadata: Dict[str, Any]):
-        """缓存 Read 工具获取的文件元数据
-
-        Args:
-            file_path: 文件路径（相对于 project_root）
-            metadata: 文件元数据字典，包含：
-                - file_mtime_ms: 文件修改时间（毫秒时间戳）
-                - file_size_bytes: 文件大小（字节）
-        """
-        self.read_metadata_cache[file_path] = metadata
-
-    def get_read_metadata(self, file_path: str) -> Optional[Dict[str, Any]]:
-        """获取缓存的文件元数据
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            文件元数据字典，如果不存在则返回 None
-        """
-        return self.read_metadata_cache.get(file_path)
-
-    def clear_read_cache(self, file_path: Optional[str] = None):
-        """清空文件元数据缓存
-
-        Args:
-            file_path: 指定文件路径，如果为 None 则清空所有缓存
-        """
-        if file_path:
-            self.read_metadata_cache.pop(file_path, None)
-        else:
-            self.read_metadata_cache.clear()
+    # ==================== 全局注册表 ====================
 
 # 全局工具注册表
 global_registry = ToolRegistry()

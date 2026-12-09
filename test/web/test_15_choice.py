@@ -321,15 +321,14 @@ def test_eval_and_builtin_do_not_register_ask_user(tmp_path, monkeypatch):
 def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
     from agents.agent.code_agent import CodeAgent
     from agents.core.config import Config
-    from agents.tools.builtin import MultiEditTool, TodoWriteTool
+    from agents.tools.builtin import TodoWriteTool
     from agents.tools.registry import ToolRegistry
 
     todo = TodoWriteTool(
         project_root=str(tmp_path),
         persistence_dir=str(tmp_path / "todos"),
     )
-    multi = MultiEditTool(project_root=str(tmp_path))
-    for tool, field in ((todo, "todos"), (multi, "edits")):
+    for tool, field in ((todo, "todos"),):
         prop = tool.to_openai_schema()["function"]["parameters"]["properties"][field]
         assert prop["type"] == "array"
         assert prop.get("items") != {"type": "string"}
@@ -337,7 +336,6 @@ def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
     llm = _CapturingLLM()
     registry = ToolRegistry()
     registry.register_tool(todo)
-    registry.register_tool(multi)
     agent = CodeAgent(
         name="object-array-check",
         llm=llm,
@@ -357,6 +355,6 @@ def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
     assert list(agent.stream_run("hi"))
 
     by_name = {tool["function"]["name"]: tool for tool in llm.tools}
-    for name, field in (("TodoWrite", "todos"), ("MultiEdit", "edits")):
+    for name, field in (("TodoWrite", "todos"),):
         prop = by_name[name]["function"]["parameters"]["properties"][field]
         assert prop.get("items") != {"type": "string"}

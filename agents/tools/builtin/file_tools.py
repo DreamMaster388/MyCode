@@ -1,10 +1,9 @@
-"""文件操作工具 - 支持乐观锁机制
+"""文件操作工具
 
-提供标准的文件读写编辑能力：
-- ReadTool: 读取文件 + 元数据缓存
-- WriteTool: 写入文件 + 冲突检测 + 原子写入
-- EditTool: 精确替换 + 冲突检测 + 备份
-- MultiEditTool: 批量替换 + 原子性保证
+提供标准的文件读写编辑能力, 三者共用同一套文本保真与路径串行化规则:
+- ReadTool: 读取文件或目录, 剥 BOM, 拒绝非 UTF-8
+- WriteTool: 直接覆盖写入, 继承原有 BOM
+- EditTool: 精确唯一替换, 保留 BOM 与换行风格
 
 使用示例：
 ```python
@@ -20,7 +19,6 @@ registry.register_tool(EditTool(project_root="./"))
 
 from typing import Dict, Any, List, Optional, TYPE_CHECKING
 from pathlib import Path
-import os
 
 from ..base import Tool, ToolParameter
 from ..response import ToolResponse
@@ -28,6 +26,14 @@ from ..errors import ToolErrorCode
 
 from ...fs import SandboxPolicy
 from .fs_access import _FsTool, _permit_scoped
+from .path_lock import path_lock
+from .text_io import (
+    NotUtf8Text,
+    apply_newline,
+    decode_text,
+    detect_newline,
+    encode_text,
+)
 
 if TYPE_CHECKING:
     from ..registry import ToolRegistry
@@ -122,9 +128,15 @@ class ReadTool(Tool, _FsTool):
             if full_path.is_dir():
                 return self._list_directory(path, full_path)
 
-            # 读取文件
-            with open(full_path, 'r', encoding='utf-8') as f:
-                lines = f.readlines()
+            # 读取文件: 严格 UTF-8 解码, BOM 对模型隐藏
+            try:
+                _has_bom, text = decode_text(full_path.read_bytes())
+            except NotUtf8Text:
+                return ToolResponse.error(
+                    code=ToolErrorCode.BINARY_FILE,
+                    message=f"文件 '{path}' 不是 UTF-8 文本，无法读取"
+                )
+            lines = text.splitlines(keepends=True)
 
             # 应用 offset 和 limit
             total_lines = len(lines)
@@ -134,28 +146,14 @@ class ReadTool(Tool, _FsTool):
                 lines = lines[:limit]
 
             content = ''.join(lines)
-
-            # 获取文件元数据（用于乐观锁）
-            mtime = os.path.getmtime(full_path)
-            size = os.path.getsize(full_path)
-            file_mtime_ms = int(mtime * 1000)
-            file_size_bytes = size
-
-            # 缓存元数据到 ToolRegistry
-            if self.registry:
-                self.registry.cache_read_metadata(path, {
-                    "file_mtime_ms": file_mtime_ms,
-                    "file_size_bytes": file_size_bytes
-                })
+            size_bytes = len(text.encode('utf-8'))
 
             return ToolResponse.success(
-                text=f"读取 {len(lines)} 行（共 {total_lines} 行，{file_size_bytes} 字节）：\n{content}",
+                text=f"读取 {len(lines)} 行（共 {total_lines} 行，{size_bytes} 字节）：\n{content}",
                 data={
                     "content": content,
                     "lines": len(lines),
                     "total_lines": total_lines,
-                    "file_mtime_ms": file_mtime_ms,
-                    "file_size_bytes": file_size_bytes,
                     "offset": offset,
                     "limit": limit
                 }
@@ -269,15 +267,15 @@ class WriteTool(Tool, _FsTool):
     """文件写入工具
 
     功能：
-    - 创建或覆盖文件
-    - 乐观锁冲突检测（如果文件已存在）
-    - 原子写入（临时文件 + rename）
-    - 自动备份原文件
+    - 创建或覆盖文件（父目录不存在时自动创建）
+    - 直接覆盖目标文件，不产生临时文件与备份
+    - 继承目标文件原有的 BOM；内容原样写入，不做换行转换
+    - 目标不是 UTF-8 文本时拒绝写入
+    - 同一路径的写入在进程内串行执行
 
     参数：
     - path: 文件路径
     - content: 文件内容
-    - file_mtime_ms: 缓存的 mtime（可选，用于冲突检测）
     """
 
     access_kind = "write"
@@ -294,7 +292,7 @@ class WriteTool(Tool, _FsTool):
     ):
         super().__init__(
             name="Write",
-            description="创建或覆盖文件，支持冲突检测和原子写入",
+            description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM",
             expandable=False
         )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
@@ -313,12 +311,6 @@ class WriteTool(Tool, _FsTool):
                 type="string",
                 description="文件内容",
                 required=True
-            ),
-            ToolParameter(
-                name="file_mtime_ms",
-                type="integer",
-                description="缓存的文件修改时间（用于冲突检测）",
-                required=False
             )
         ]
 
@@ -327,7 +319,6 @@ class WriteTool(Tool, _FsTool):
         """执行文件写入"""
         path = parameters.get("path")
         content = parameters.get("content")
-        cached_mtime = parameters.get("file_mtime_ms")
 
         if not path:
             return ToolResponse.error(
@@ -346,55 +337,28 @@ class WriteTool(Tool, _FsTool):
             full_path, err = self._prepare_write(path)
             if err:
                 return err
-            backup_path = None
 
-            # 临时文件路径: 二次围栏, 防止预置软链把内容写到围栏外
-            temp_path = full_path.with_suffix(full_path.suffix + '.tmp')
-            err = self._authorize_derived(temp_path)
-            if err:
-                return err
-
-            # 检查文件是否存在
-            if full_path.exists():
-                # 获取当前文件元数据
-                current_mtime = os.path.getmtime(full_path)
-                current_mtime_ms = int(current_mtime * 1000)
-
-                # 检查乐观锁冲突
-                if cached_mtime is not None:
-                    if current_mtime_ms != cached_mtime:
+            with path_lock(str(full_path)):
+                if full_path.exists():
+                    try:
+                        has_bom, _ = decode_text(full_path.read_bytes())
+                    except NotUtf8Text:
                         return ToolResponse.error(
-                            code=ToolErrorCode.CONFLICT,
-                            message=f"文件自上次读取后被修改。当前 mtime={current_mtime_ms}, 缓存 mtime={cached_mtime}",
-                            context={
-                                "current_mtime_ms": current_mtime_ms,
-                                "cached_mtime_ms": cached_mtime
-                            }
+                            code=ToolErrorCode.BINARY_FILE,
+                            message=f"文件 '{path}' 不是 UTF-8 文本，无法写入"
                         )
+                else:
+                    full_path.parent.mkdir(parents=True, exist_ok=True)
+                    has_bom = False
 
-                # 备份原文件（备份路径同样受二次围栏保护）
-                backup_path, err = self._backup_file(full_path)
-                if err:
-                    return err
-            else:
-                # 确保父目录存在
-                full_path.parent.mkdir(parents=True, exist_ok=True)
-
-            # 原子写入（临时文件 + 重命名）
-            with open(temp_path, 'w', encoding='utf-8') as f:
-                f.write(content)
-
-            # 原子重命名
-            os.replace(temp_path, full_path)
-
-            size_bytes = len(content.encode('utf-8'))
+                payload = encode_text(content, has_bom)
+                full_path.write_bytes(payload)
 
             return ToolResponse.success(
-                text=f"成功写入 {path} ({size_bytes} 字节)",
+                text=f"成功写入 {path} ({len(payload)} 字节)",
                 data={
                     "written": True,
-                    "size_bytes": size_bytes,
-                    "backup_path": self._display_path(backup_path) if backup_path else None
+                    "size_bytes": len(payload)
                 }
             )
 
@@ -415,14 +379,15 @@ class EditTool(Tool, _FsTool):
 
     功能：
     - 精确替换文件内容（old_string 必须唯一匹配）
-    - 乐观锁冲突检测
-    - 自动备份原文件
+    - 直接覆盖目标文件，不产生临时文件与备份
+    - 保留原有 BOM，替换串按文件换行风格对齐
+    - 目标不是 UTF-8 文本时拒绝编辑
+    - 读-匹配-写全程持路径锁
 
     参数：
     - path: 文件路径
-    - old_string: 要替换的内容
+    - old_string: 要替换的内容（为空时仅用于创建新文件）
     - new_string: 替换后的内容
-    - file_mtime_ms: 缓存的 mtime（可选）
     """
 
     access_kind = "write"
@@ -439,7 +404,7 @@ class EditTool(Tool, _FsTool):
     ):
         super().__init__(
             name="Edit",
-            description="精确替换文件内容，支持冲突检测和自动备份",
+            description="精确替换文件内容；保留原有 BOM 与换行风格",
             expandable=False
         )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
@@ -456,7 +421,7 @@ class EditTool(Tool, _FsTool):
             ToolParameter(
                 name="old_string",
                 type="string",
-                description="要替换的内容（必须唯一匹配）",
+                description="要替换的内容（必须唯一匹配；为空时仅用于创建新文件）",
                 required=True
             ),
             ToolParameter(
@@ -464,12 +429,6 @@ class EditTool(Tool, _FsTool):
                 type="string",
                 description="替换后的内容",
                 required=True
-            ),
-            ToolParameter(
-                name="file_mtime_ms",
-                type="integer",
-                description="缓存的文件修改时间（用于冲突检测）",
-                required=False
             )
         ]
 
@@ -479,7 +438,6 @@ class EditTool(Tool, _FsTool):
         path = parameters.get("path")
         old_string = parameters.get("old_string")
         new_string = parameters.get("new_string")
-        cached_mtime = parameters.get("file_mtime_ms")
 
         if not path:
             return ToolResponse.error(
@@ -504,60 +462,51 @@ class EditTool(Tool, _FsTool):
             full_path, err = self._prepare_write(path)
             if err:
                 return err
-            if not full_path.exists():
-                return ToolResponse.error(
-                    code=ToolErrorCode.NOT_FOUND,
-                    message=f"文件 '{path}' 不存在"
-                )
 
-            # 获取当前文件元数据
-            current_mtime = os.path.getmtime(full_path)
-            current_mtime_ms = int(current_mtime * 1000)
+            # 读-匹配-写全程持锁，避免读到旧内容后覆盖别人的新内容
+            with path_lock(str(full_path)):
+                exists = full_path.exists()
 
-            # 检查乐观锁冲突
-            if cached_mtime is not None and current_mtime_ms != cached_mtime:
-                return ToolResponse.error(
-                    code=ToolErrorCode.CONFLICT,
-                    message=f"文件自上次读取后被修改。当前 mtime={current_mtime_ms}, 缓存 mtime={cached_mtime}",
-                    context={
-                        "current_mtime_ms": current_mtime_ms,
-                        "cached_mtime_ms": cached_mtime
-                    }
-                )
+                if old_string == "":
+                    return self._create_with_empty_old(
+                        path, full_path, exists, new_string
+                    )
 
-            # 读取文件内容
-            with open(full_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+                if not exists:
+                    return ToolResponse.error(
+                        code=ToolErrorCode.NOT_FOUND,
+                        message=f"文件 '{path}' 不存在"
+                    )
 
-            # 检查 old_string 是否唯一匹配
-            matches = content.count(old_string)
-            if matches != 1:
-                return ToolResponse.error(
-                    code=ToolErrorCode.INVALID_PARAM,
-                    message=f"old_string 必须唯一匹配文件内容。找到 {matches} 处匹配。",
-                    data={"matches": matches}
-                )
+                try:
+                    has_bom, content = decode_text(full_path.read_bytes())
+                except NotUtf8Text:
+                    return ToolResponse.error(
+                        code=ToolErrorCode.BINARY_FILE,
+                        message=f"文件 '{path}' 不是 UTF-8 文本，无法编辑"
+                    )
 
-            # 执行替换
-            new_content = content.replace(old_string, new_string)
+                newline = detect_newline(content)
+                aligned_new = apply_newline(new_string, newline)
+                probe = apply_newline(old_string, newline)
 
-            # 备份原文件（备份路径受二次围栏保护）
-            backup_path, err = self._backup_file(full_path)
-            if err:
-                return err
+                matches = content.count(probe)
+                if matches != 1:
+                    return ToolResponse.error(
+                        code=ToolErrorCode.INVALID_PARAM,
+                        message=f"old_string 必须唯一匹配文件内容。找到 {matches} 处匹配。"
+                    )
 
-            # 写入新内容
-            with open(full_path, 'w', encoding='utf-8') as f:
-                f.write(new_content)
-
-            changed_bytes = len(new_string.encode('utf-8')) - len(old_string.encode('utf-8'))
+                updated = content.replace(probe, aligned_new, 1)
+                payload = encode_text(updated, has_bom)
+                full_path.write_bytes(payload)
+                changed_bytes = len(aligned_new.encode('utf-8')) - len(probe.encode('utf-8'))
 
             return ToolResponse.success(
                 text=f"成功编辑 {path} (变化 {changed_bytes:+d} 字节)",
                 data={
                     "modified": True,
-                    "changed_bytes": changed_bytes,
-                    "backup_path": self._display_path(backup_path)
+                    "changed_bytes": changed_bytes
                 }
             )
 
@@ -572,168 +521,21 @@ class EditTool(Tool, _FsTool):
                 message=f"编辑文件失败：{str(e)}"
             )
 
-
-class MultiEditTool(Tool, _FsTool):
-    """批量编辑工具
-
-    功能：
-    - 批量执行多个替换操作
-    - 原子性保证（要么全部成功，要么全部失败）
-    - 乐观锁冲突检测（所有替换前检查一次）
-
-    参数：
-    - path: 文件路径
-    - edits: 替换列表 [{"old_string": "...", "new_string": "..."}]
-    - file_mtime_ms: 缓存的 mtime（可选）
-    """
-
-    access_kind = "write"
-    path_params = ("path",)
-
-    def __init__(
-        self,
-        project_root: str = ".",
-        working_dir: Optional[str] = None,
-        registry: Optional['ToolRegistry'] = None,
-        policy: Optional[SandboxPolicy] = None,
-        policy_provider=None,
-        access_guard=None,
-    ):
-        super().__init__(
-            name="MultiEdit",
-            description="批量替换文件内容，支持原子性和冲突检测",
-            expandable=False
+    def _create_with_empty_old(self, path, full_path: Path, exists: bool,
+                               new_string: str) -> ToolResponse:
+        """old_string 为空: 只用于创建新文件, 已存在则拒绝。"""
+        if exists:
+            return ToolResponse.error(
+                code=ToolErrorCode.INVALID_PARAM,
+                message=(
+                    f"文件 '{path}' 已存在，old_string 不能为空。"
+                    "请给出要替换的原文，或改用 Write 做整文件替换。"
+                )
+            )
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = encode_text(new_string, False)
+        full_path.write_bytes(payload)
+        return ToolResponse.success(
+            text=f"已创建 {path} ({len(payload)} 字节)",
+            data={"modified": True, "created": True, "size_bytes": len(payload)}
         )
-        self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
-        self.registry = registry
-
-    def get_parameters(self) -> List[ToolParameter]:
-        return [
-            ToolParameter(
-                name="path",
-                type="string",
-                description="要编辑的文件路径（相对项目根目录）",
-                required=True
-            ),
-            ToolParameter(
-                name="edits",
-                type="array",
-                description="替换列表，每项包含 old_string 和 new_string",
-                required=True
-            ),
-            ToolParameter(
-                name="file_mtime_ms",
-                type="integer",
-                description="缓存的文件修改时间（用于冲突检测）",
-                required=False
-            )
-        ]
-
-    @_permit_scoped
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
-        """执行批量编辑"""
-        path = parameters.get("path")
-        edits = parameters.get("edits")
-        cached_mtime = parameters.get("file_mtime_ms")
-
-        if not path:
-            return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: path"
-            )
-
-        if not edits or not isinstance(edits, list):
-            return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: edits（必须是列表）"
-            )
-
-        try:
-            # 解析并授权写目标（越界返回 ACCESS_DENIED）
-            full_path, err = self._prepare_write(path)
-            if err:
-                return err
-
-            if not full_path.exists():
-                return ToolResponse.error(
-                    code=ToolErrorCode.NOT_FOUND,
-                    message=f"文件 '{path}' 不存在"
-                )
-
-            # 获取当前文件元数据
-            current_mtime = os.path.getmtime(full_path)
-            current_mtime_ms = int(current_mtime * 1000)
-
-            # 检查乐观锁冲突（所有替换前检查一次）
-            if cached_mtime is not None and current_mtime_ms != cached_mtime:
-                return ToolResponse.error(
-                    code=ToolErrorCode.CONFLICT,
-                    message=f"文件自上次读取后被修改。所有替换已取消。当前 mtime={current_mtime_ms}, 缓存 mtime={cached_mtime}",
-                    context={
-                        "current_mtime_ms": current_mtime_ms,
-                        "cached_mtime_ms": cached_mtime
-                    }
-                )
-
-            # 读取文件内容
-            with open(full_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-
-            original_content = content
-
-            # 验证所有替换操作
-            for i, edit in enumerate(edits):
-                old_string = edit.get("old_string")
-                new_string = edit.get("new_string")
-
-                if old_string is None or new_string is None:
-                    return ToolResponse.error(
-                        code=ToolErrorCode.INVALID_PARAM,
-                        message=f"编辑项 {i} 缺少 old_string 或 new_string"
-                    )
-
-                # 检查是否唯一匹配
-                matches = content.count(old_string)
-                if matches != 1:
-                    return ToolResponse.error(
-                        code=ToolErrorCode.INVALID_PARAM,
-                        message=f"编辑项 {i}: old_string 必须唯一匹配。找到 {matches} 处匹配。",
-                        data={"edit_index": i, "matches": matches}
-                    )
-
-            # 执行所有替换（原子性）
-            for edit in edits:
-                content = content.replace(edit["old_string"], edit["new_string"])
-
-            # 备份原文件（备份路径受二次围栏保护）
-            backup_path, err = self._backup_file(full_path)
-            if err:
-                return err
-
-            # 写入新内容
-            with open(full_path, 'w', encoding='utf-8') as f:
-                f.write(content)
-
-            changed_bytes = len(content.encode('utf-8')) - len(original_content.encode('utf-8'))
-
-            return ToolResponse.success(
-                text=f"成功执行 {len(edits)} 个替换操作 (变化 {changed_bytes:+d} 字节)",
-                data={
-                    "modified": True,
-                    "num_edits": len(edits),
-                    "changed_bytes": changed_bytes,
-                    "backup_path": self._display_path(backup_path)
-                }
-            )
-
-        except PermissionError:
-            return ToolResponse.error(
-                code=ToolErrorCode.PERMISSION_DENIED,
-                message=f"无权限编辑 '{path}'"
-            )
-        except Exception as e:
-            return ToolResponse.error(
-                code=ToolErrorCode.INTERNAL_ERROR,
-                message=f"批量编辑失败：{str(e)}"
-            )
-
