@@ -128,58 +128,19 @@ def root(tmp_path):
     return base
 
 
-def options_args(allow_input=False):
-    return {
+def questions_args(allow_input=False):
+    return {"questions": [{
         "question": "选哪个？",
         "options": ["A", "B"],
         "allow_input": allow_input,
-    }
+    }]}
 
 
-def test_pending_choice_reaches_sse_and_answer_updates_event(root):
-    session = make_session(root, options_args())
-    with live_server(session) as base:
-        http = httpx.Client(base_url=base, timeout=8)
-        try:
-            assert http.post(
-                "/api/workspaces", json={"path": "proj"}
-            ).status_code == 200
-            assert http.post(
-                "/api/chat", json={"text": "问"}
-            ).status_code == 202
-
-            events = read_until(base, has_pending_choice)
-            choice = find_choice(_flatten(events), done=False)
-            assert choice is not None
-            assert choice["source"] == "model"
-            assert choice["question"] == "选哪个？"
-            assert choice["options"] == ["A", "B"]
-            assert choice["allow_input"] is False
-            assert choice["step"] == 1
-
-            # 模拟刷新：新 SSE 连接的快照里仍有待答卡片。
-            refreshed = read_until(base, has_pending_choice)
-            refreshed_choice = find_choice(_flatten(refreshed), done=False)
-            assert refreshed_choice is not None
-            assert refreshed_choice["id"] == choice["id"]
-
-            resp = http.post(
-                "/api/choice",
-                json={"id": choice["id"], "action": "select", "value": "B"},
-            )
-            assert resp.status_code == 200
-            wait_idle(session)
-
-            answer = find_choice(session.event_snapshot()[0], done=True)
-            assert answer["answer"] == "B"
-            assert session.agent is not None
-            assert session._current_session is not None
-            assert "AskUser" not in [
-                event.get("name") for event in session.event_snapshot()[0]
-                if event.get("type") == "tool"
-            ]
-        finally:
-            http.close()
+def two_questions_args():
+    return {"questions": [
+        {"question": "选哪个？", "options": ["A", "B"], "allow_input": False},
+        {"question": "补充说明？", "options": ["X", "Y"], "allow_input": True},
+    ]}
 
 
 def _flatten(stream_events):
@@ -194,19 +155,182 @@ def _flatten(stream_events):
     return events
 
 
+def answers_of(text):
+    return json.loads(text)["answers"]
+
+
+def test_pending_choice_reaches_sse_and_answer_updates_event(root):
+    session = make_session(root, questions_args())
+    with live_server(session) as base:
+        http = httpx.Client(base_url=base, timeout=8)
+        try:
+            assert http.post(
+                "/api/workspaces", json={"path": "proj"}
+            ).status_code == 200
+            assert http.post(
+                "/api/chat", json={"text": "问"}
+            ).status_code == 202
+
+            events = read_until(base, has_pending_choice)
+            choice = find_choice(_flatten(events), done=False)
+            assert choice is not None
+            assert choice["source"] == "model"
+            assert choice["questions"] == [{
+                "question": "选哪个？",
+                "options": ["A", "B"],
+                "allow_input": False,
+            }]
+            assert choice["step"] == 1
+            assert choice["answers"] == []
+            assert choice["cancelled"] is False
+
+            # 模拟刷新：新 SSE 连接的快照里仍有待答卡片。
+            refreshed = read_until(base, has_pending_choice)
+            refreshed_choice = find_choice(_flatten(refreshed), done=False)
+            assert refreshed_choice is not None
+            assert refreshed_choice["id"] == choice["id"]
+
+            resp = http.post(
+                "/api/choice",
+                json={
+                    "id": choice["id"],
+                    "action": "submit",
+                    "answers": [{"index": 0, "answer": "B"}],
+                },
+            )
+            assert resp.status_code == 200
+            wait_idle(session)
+
+            answer = find_choice(session.event_snapshot()[0], done=True)
+            assert answer["answers"] == [{
+                "question": "选哪个？", "answer": "B",
+            }]
+            assert answer["cancelled"] is False
+            assert answers_of(session.agent.results[0]) == [{
+                "question": "选哪个？", "answer": "B",
+            }]
+            assert session.agent is not None
+            assert session._current_session is not None
+            assert "AskUser" not in [
+                event.get("name") for event in session.event_snapshot()[0]
+                if event.get("type") == "tool"
+            ]
+        finally:
+            http.close()
+
+
+def test_multi_question_submit_returns_all_answers(root):
+    session = make_session(root, two_questions_args())
+    client = make_client(session)
+    select(client)
+    submit(client)
+    choice = wait_for_choice(session)
+    assert len(choice["questions"]) == 2
+
+    assert client.post("/api/choice", json={
+        "id": choice["id"],
+        "action": "submit",
+        "answers": [
+            {"index": 0, "answer": "B"},
+            {"index": 1, "answer": "  hello  "},
+        ],
+    }).status_code == 200
+    wait_idle(session)
+
+    done = find_choice(session.event_snapshot()[0], done=True)
+    assert done["answers"] == [
+        {"question": "选哪个？", "answer": "B"},
+        {"question": "补充说明？", "answer": "hello"},
+    ]
+    assert answers_of(session.agent.results[0]) == done["answers"]
+
+
+def test_recommended_suffix_is_preserved_in_answer(root):
+    args = {"questions": [{
+        "question": "选哪个？",
+        "options": ["B (Recommended)", "A"],
+        "allow_input": False,
+    }]}
+    session = make_session(root, args)
+    client = make_client(session)
+    select(client)
+    submit(client)
+    choice = wait_for_choice(session)
+    assert choice["questions"][0]["options"] == ["B (Recommended)", "A"]
+
+    assert client.post("/api/choice", json={
+        "id": choice["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "B (Recommended)"}],
+    }).status_code == 200
+    wait_idle(session)
+
+    done = find_choice(session.event_snapshot()[0], done=True)
+    assert done["answers"] == [{
+        "question": "选哪个？", "answer": "B (Recommended)",
+    }]
+    assert answers_of(session.agent.results[0]) == done["answers"]
+
+
+def test_text_only_question_accepts_typed_answer(root):
+    args = {"questions": [{"question": "分支名？", "allow_input": True}]}
+    session = make_session(root, args)
+    client = make_client(session)
+    select(client)
+    submit(client)
+    choice = wait_for_choice(session)
+    assert choice["questions"] == [{
+        "question": "分支名？", "options": [], "allow_input": True,
+    }]
+
+    assert client.post("/api/choice", json={
+        "id": choice["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "  fix/x  "}],
+    }).status_code == 200
+    wait_idle(session)
+
+    done = find_choice(session.event_snapshot()[0], done=True)
+    assert done["answers"] == [{
+        "question": "分支名？", "answer": "fix/x",
+    }]
+    assert answers_of(session.agent.results[0]) == done["answers"]
+
+
 def test_answer_validation_keeps_choice_pending(root):
-    session = make_session(root, options_args())
+    session = make_session(root, two_questions_args())
     client = make_client(session)
     select(client)
     submit(client)
     choice = wait_for_choice(session)
     cid = choice["id"]
+    base = {"id": cid, "action": "submit"}
 
+    assert client.post("/api/choice", json=base).status_code == 400
     assert client.post("/api/choice", json={
-        "id": cid, "action": "select", "value": "Z",
+        **base, "answers": [{"index": 0, "answer": "B"}],
     }).status_code == 400
     assert client.post("/api/choice", json={
-        "id": cid, "action": "input", "value": "x",
+        **base, "answers": [
+            {"index": 0, "answer": "B"},
+            {"index": 2, "answer": "Y"},
+        ],
+    }).status_code == 400
+    assert client.post("/api/choice", json={
+        **base, "answers": [
+            {"index": 0, "answer": "B"},
+            {"index": 0, "answer": "Y"},
+        ],
+    }).status_code == 400
+    assert client.post("/api/choice", json={
+        **base, "answers": [
+            {"index": 0, "answer": "Z"},
+            {"index": 1, "answer": "Y"},
+        ],
+    }).status_code == 400
+    assert client.post("/api/choice", json={
+        **base, "answers": [
+            {"index": 0, "answer": "B"},
+            {"index": 1, "answer": "   "},
+        ],
     }).status_code == 400
     assert client.post("/api/choice", json={
         "id": cid, "action": "bogus",
@@ -214,14 +338,20 @@ def test_answer_validation_keeps_choice_pending(root):
     assert pending_choice(session) is not None
 
     assert client.post("/api/choice", json={
-        "id": cid, "action": "select", "value": "A",
+        **base, "answers": [
+            {"index": 0, "answer": "A"},
+            {"index": 1, "answer": "Y"},
+        ],
     }).status_code == 200
     wait_idle(session)
-    assert find_choice(session.event_snapshot()[0])["answer"] == "A"
+    assert find_choice(session.event_snapshot()[0])["answers"] == [
+        {"question": "选哪个？", "answer": "A"},
+        {"question": "补充说明？", "answer": "Y"},
+    ]
 
 
-def test_cancel_returns_fixed_string(root):
-    session = make_session(root, options_args())
+def test_cancel_marks_batch_cancelled_and_returns_tool_error(root):
+    session = make_session(root, questions_args())
     client = make_client(session)
     select(client)
     submit(client)
@@ -232,12 +362,14 @@ def test_cancel_returns_fixed_string(root):
     }).status_code == 200
     wait_idle(session)
 
-    assert find_choice(session.event_snapshot()[0])["answer"] == CANCEL_TEXT
+    done = find_choice(session.event_snapshot()[0], done=True)
+    assert done["cancelled"] is True
+    assert done["answers"] == []
     assert session.agent.results == [CANCEL_TEXT]
 
 
 def test_free_input_is_trimmed_and_empty_rejected(root):
-    session = make_session(root, options_args(allow_input=True))
+    session = make_session(root, questions_args(allow_input=True))
     client = make_client(session)
     select(client)
     submit(client)
@@ -245,20 +377,26 @@ def test_free_input_is_trimmed_and_empty_rejected(root):
     cid = choice["id"]
 
     assert client.post("/api/choice", json={
-        "id": cid, "action": "input", "value": "   ",
+        "id": cid, "action": "submit",
+        "answers": [{"index": 0, "answer": "   "}],
     }).status_code == 400
     assert pending_choice(session) is not None
 
     assert client.post("/api/choice", json={
-        "id": cid, "action": "input", "value": "  hello  ",
+        "id": cid, "action": "submit",
+        "answers": [{"index": 0, "answer": "  hello  "}],
     }).status_code == 200
     wait_idle(session)
-    assert find_choice(session.event_snapshot()[0])["answer"] == "hello"
-    assert session.agent.results == ["hello"]
+    assert find_choice(session.event_snapshot()[0])["answers"] == [
+        {"question": "选哪个？", "answer": "hello"},
+    ]
+    assert answers_of(session.agent.results[0]) == [
+        {"question": "选哪个？", "answer": "hello"},
+    ]
 
 
 def test_unknown_and_finished_choice_return_409(root):
-    session = make_session(root, options_args())
+    session = make_session(root, questions_args())
     client = make_client(session)
     select(client)
     assert client.post("/api/choice", json={
@@ -268,23 +406,26 @@ def test_unknown_and_finished_choice_return_409(root):
     submit(client)
     choice = wait_for_choice(session)
     assert client.post("/api/choice", json={
-        "id": choice["id"], "action": "select", "value": "A",
+        "id": choice["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "A"}],
     }).status_code == 200
     wait_idle(session)
     assert client.post("/api/choice", json={
-        "id": choice["id"], "action": "select", "value": "B",
+        "id": choice["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "B"}],
     }).status_code == 409
 
 
 def test_sequential_choices_wait_for_each_turn(root):
-    session = make_session(root, options_args(), times=2)
+    session = make_session(root, questions_args(), times=2)
     client = make_client(session)
     select(client)
     submit(client)
 
     first = wait_for_choice(session)
     assert client.post("/api/choice", json={
-        "id": first["id"], "action": "select", "value": "A",
+        "id": first["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "A"}],
     }).status_code == 200
 
     deadline = time.time() + 5
@@ -297,7 +438,8 @@ def test_sequential_choices_wait_for_each_turn(root):
     assert second is not None and second["id"] != first["id"]
 
     assert client.post("/api/choice", json={
-        "id": second["id"], "action": "select", "value": "B",
+        "id": second["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "B"}],
     }).status_code == 200
     wait_idle(session)
 
@@ -305,18 +447,23 @@ def test_sequential_choices_wait_for_each_turn(root):
         event for event in session.event_snapshot()[0]
         if event.get("type") == "choice"
     ]
-    assert [event["answer"] for event in choices] == ["A", "B"]
-    assert session.agent.results == ["A", "B"]
+    assert [
+        event["answers"][0]["answer"] for event in choices
+    ] == ["A", "B"]
+    assert [
+        answers_of(result)[0]["answer"] for result in session.agent.results
+    ] == ["A", "B"]
 
 
 def test_answered_choice_persists_with_session(root):
-    session = make_session(root, options_args())
+    session = make_session(root, questions_args())
     client = make_client(session)
     select(client)
     submit(client)
     choice = wait_for_choice(session)
     assert client.post("/api/choice", json={
-        "id": choice["id"], "action": "select", "value": "B",
+        "id": choice["id"], "action": "submit",
+        "answers": [{"index": 0, "answer": "B"}],
     }).status_code == 200
     wait_idle(session)
 
@@ -325,7 +472,9 @@ def test_answered_choice_persists_with_session(root):
     saved = SessionStore(root).load("proj", sid)
     saved_choice = find_choice(saved["events"], done=True)
     assert saved_choice is not None
-    assert saved_choice["answer"] == "B"
+    assert saved_choice["answers"] == [{
+        "question": "选哪个？", "answer": "B",
+    }]
     assert saved_choice["source"] == "model"
 
 
@@ -355,7 +504,7 @@ def test_web_ask_user_end_to_end_records_tool_result(
                     type=LLMStreamChunkType.DONE,
                     tool_calls=[ToolCall(
                         id="c1", name=tool_name,
-                        arguments=json.dumps(options_args()),
+                        arguments=json.dumps(questions_args()),
                     )],
                 )
             else:
@@ -393,16 +542,21 @@ def test_web_ask_user_end_to_end_records_tool_result(
             assert choice is not None
 
             assert http.post("/api/choice", json={
-                "id": choice["id"], "action": "select", "value": "B",
+                "id": choice["id"], "action": "submit",
+                "answers": [{"index": 0, "answer": "B"}],
             }).status_code == 200
             wait_idle(session)
 
             history = session.agent.history_manager.get_history()
             tool_messages = [m for m in history if m.role == "tool"]
-            assert tool_messages[-1].content == "B"
+            assert answers_of(tool_messages[-1].content) == [{
+                "question": "选哪个？", "answer": "B",
+            }]
 
             final_events = session.event_snapshot()[0]
-            assert find_choice(final_events, done=True)["answer"] == "B"
+            assert find_choice(final_events, done=True)["answers"] == [{
+                "question": "选哪个？", "answer": "B",
+            }]
             assert not any(
                 event.get("type") == "tool"
                 and str(event.get("name", "")).lower() == "askuser"

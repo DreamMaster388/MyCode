@@ -19,7 +19,12 @@ class _RejectTool:
     """替身 AskUser：审批一律返回拒绝。"""
 
     def run(self, parameters, source="model"):
-        return ToolResponse.success("拒绝")
+        answers = [{"question": parameters["questions"][0]["question"],
+                    "answer": "拒绝"}]
+        return ToolResponse.success(
+            text='{"answers":[{"question":"q","answer":"拒绝"}]}',
+            data={"answers": answers},
+        )
 
 
 def test_handler_denies_without_output():

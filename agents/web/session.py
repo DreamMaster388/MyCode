@@ -18,7 +18,13 @@ from ..core.streaming import StreamEventType
 from ..fs import FsTarget, PathError, is_within, resolve_path
 from ..skill.loader import SkillLoader
 from .approval import WebApprovalHandler
-from .ask_user_tool import ASK_USER_TOOL_NAME, CANCEL_TEXT, AskUserTool
+from .ask_user_tool import (
+    ASK_USER_TOOL_NAME,
+    AskUserAnswer,
+    AskUserCancelled,
+    AskUserQuestion,
+    AskUserTool,
+)
 from .config import DEFAULT_PORT, HOST
 from .events import EventLog
 from .store import SessionCorrupt, SessionStore
@@ -80,12 +86,12 @@ class SessionRecord:
 
 @dataclass
 class _PendingChoice:
-    """一次等待页面回答的选择请求。"""
+    """一次等待页面回答的整批选择请求。"""
 
     event_id: str
-    options: tuple[str, ...]
-    allow_input: bool
-    result: Optional[str] = None
+    questions: tuple[AskUserQuestion, ...]
+    result: Optional[list[AskUserAnswer]] = None
+    cancelled: bool = False
     event: threading.Event = field(default_factory=threading.Event)
 
 
@@ -710,9 +716,10 @@ class WebSession:
         """工具注册表大小写不敏感，会话层也按同一身份识别 AskUser。"""
         return ASK_USER_TOOL_NAME.lower() == str(tool_name).strip().lower()
 
-    def _request_choice(self, question: str, options: list[str],
-                        allow_input: bool, source: str = "model") -> str:
-        """创建待答选择卡片并阻塞等待；返回用户答案或取消字符串。"""
+    def _request_choice(
+        self, questions: tuple[AskUserQuestion, ...], source: str = "model"
+    ) -> list[AskUserAnswer]:
+        """创建待答选择卡片并阻塞等待；取消时抛给工具层转成错误。"""
         log = self._event_log()
         if log is None:
             raise ChoiceError("没有可用的会话")
@@ -720,61 +727,109 @@ class WebSession:
             event = log.create({
                 "type": "choice",
                 "source": source,
-                "question": question,
-                "options": list(options),
-                "allow_input": bool(allow_input),
+                "questions": [
+                    {
+                        "question": item.question,
+                        "options": list(item.options),
+                        "allow_input": item.allow_input,
+                    }
+                    for item in questions
+                ],
                 "step": self._current_step,
                 "done": False,
-                "answer": None,
+                "answers": [],
+                "cancelled": False,
             })
             pending = _PendingChoice(
                 event_id=event["id"],
-                options=tuple(options),
-                allow_input=bool(allow_input),
+                questions=tuple(questions),
             )
             self._pending_choices[event["id"]] = pending
         try:
             pending.event.wait()
-            return pending.result if pending.result is not None else CANCEL_TEXT
+            if pending.cancelled:
+                raise AskUserCancelled()
+            if pending.result is None:
+                raise ChoiceError("选择没有结果")
+            return list(pending.result)
         finally:
             with self._lock:
                 self._pending_choices.pop(pending.event_id, None)
 
-    def answer_choice(self, choice_id: str, action: str,
-                      value: Optional[str] = None) -> dict:
-        """回答一次待答选择；更新卡片事件并唤醒运行线程。"""
+    def answer_choice(
+        self, choice_id: str, action: str,
+        answers: Optional[list[dict[str, Any]]] = None,
+    ) -> dict:
+        """提交整批答案或取消；更新卡片事件并唤醒运行线程。"""
         with self._lock:
             pending = self._pending_choices.get(choice_id)
             if pending is None:
                 raise BusyError("该选择已结束或不存在")
-            result = self._resolve_choice(pending, action, value)
-            pending.result = result
+            if action == "cancel":
+                pending.cancelled = True
+                fields = {"done": True, "cancelled": True, "answers": []}
+            elif action == "submit":
+                result = self._resolve_answers(pending, answers)
+                pending.result = result
+                fields = {
+                    "done": True,
+                    "cancelled": False,
+                    "answers": [
+                        {"question": item.question, "answer": item.answer}
+                        for item in result
+                    ],
+                }
+            else:
+                raise ChoiceError("未知的选择动作")
             log = self._event_log()
             if log is not None:
-                log.update(choice_id, {"done": True, "answer": result})
+                log.update(choice_id, fields)
             self._pending_choices.pop(choice_id, None)
             pending.event.set()
         return {"ok": True}
 
     @staticmethod
-    def _resolve_choice(pending: _PendingChoice, action: str,
-                        value: Optional[str]) -> str:
-        if action == "cancel":
-            return CANCEL_TEXT
-        if action == "select":
-            if not isinstance(value, str) or value not in pending.options:
-                raise ChoiceError("选择的选项无效")
-            return value
-        if action == "input":
-            if not pending.allow_input:
-                raise ChoiceError("该选择不允许自行输入")
+    def _resolve_answers(
+        pending: _PendingChoice,
+        answers: Optional[list[dict[str, Any]]],
+    ) -> list[AskUserAnswer]:
+        if not isinstance(answers, list) or len(answers) != len(pending.questions):
+            raise ChoiceError("必须回答全部问题")
+
+        by_index: dict[int, str] = {}
+        for item in answers:
+            if not isinstance(item, dict):
+                raise ChoiceError("答案格式无效")
+            index = item.get("index")
+            value = item.get("answer")
+            if (
+                not isinstance(index, int)
+                or isinstance(index, bool)
+                or index < 0
+                or index >= len(pending.questions)
+            ):
+                raise ChoiceError("答案序号无效")
+            if index in by_index:
+                raise ChoiceError("答案序号重复")
             if not isinstance(value, str):
-                raise ChoiceError("输入内容无效")
-            text = value.strip()
-            if not text:
-                raise ChoiceError("输入内容不能为空")
-            return text
-        raise ChoiceError("未知的选择动作")
+                raise ChoiceError("答案必须是字符串")
+            by_index[index] = value
+        if len(by_index) != len(pending.questions):
+            raise ChoiceError("必须回答全部问题")
+
+        result: list[AskUserAnswer] = []
+        for index, question in enumerate(pending.questions):
+            raw_value = by_index[index]
+            value = raw_value.strip()
+            if not value:
+                raise ChoiceError("答案不能为空")
+            if raw_value in question.options:
+                result.append(AskUserAnswer(question.question, raw_value))
+            elif question.allow_input:
+                result.append(AskUserAnswer(question.question, value))
+            else:
+                raise ChoiceError("选择的选项无效")
+        return result
 
     def _cancel_pending_choices(self) -> None:
         """本轮结束时兜底取消仍待答的选择，避免留下永久待答卡片。"""
@@ -785,11 +840,12 @@ class WebSession:
                 return
             log = self._event_log()
             for item in pending:
-                item.result = CANCEL_TEXT
+                item.cancelled = True
                 if log is not None:
                     log.update(item.event_id, {
                         "done": True,
-                        "answer": CANCEL_TEXT,
+                        "cancelled": True,
+                        "answers": [],
                     })
                 item.event.set()
 
