@@ -7,7 +7,7 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
 - 一个可落地的多步编码智能体主循环；
 - 专用工具优先、Bash 兜底的工具体系；
 - 应用层路径策略 + 内核围栏的双层安全边界；
-- 可复现的 SWE-bench 风格评测闭环。
+- 可复现的 SWE-bench 容器评测闭环。
 
 ---
 
@@ -158,24 +158,7 @@ Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；
 
 ### 4. 评测系统
 
-只看模型输出很难判断一个编码 Agent 是否真的完成了任务，因此项目提供两条评测路径。
-
-**本地 SWE 风格 harness**
-
-对每个实例：
-
-1. 建立干净的 git 仓库；
-2. 运行 Agent，让它修改代码；
-3. 提取 `git diff` 作为模型补丁；
-4. 应用 golden 测试；
-5. 运行测试并解析结果；
-6. 按 `FAIL_TO_PASS` 与 `PASS_TO_PASS` 判定是否解决。
-
-只有原有失败用例全部转绿、且原有通过用例没有回归，实例才算 `RESOLVED`。结果以 JSONL 落盘，同时保留补丁、测试结果与步数/token/耗时等指标。
-
-本地 harness 仅用于开发期快速迭代，不作为正式评测结果。
-
-**真实 SWE-bench 容器执行**
+只看模型输出很难判断一个编码 Agent 是否真的完成了任务，因此项目在 SWE-bench 实例容器内运行 Agent，并用官方 harness 判分。
 
 `eval/run_predictions.py` 支持在 SWE-bench 实例容器内运行 Agent，并把工具操作通过容器执行：
 
@@ -234,17 +217,17 @@ python -m agents
 MyCode/
 ├── main.py                 # Web 入口：启动服务，浏览器是唯一交互入口
 ├── agents/
-│   ├── agent/              # CodeAgent 主循环与框架内置 Agent
+│   ├── agent/              # CodeAgent 主循环
 │   ├── web/                # 页面、会话、SSE、AskUser 与 web 审批
 │   ├── tools/              # 工具注册、专用工具、Bash、路径授权
 │   ├── fs/                 # 路径身份与读写策略
 │   ├── sandbox/            # Landlock / bwrap 内核围栏
 │   ├── context/            # 历史存储、builder、裁剪/摘要模块
 │   ├── cli/                # 输入框命令识别与未知命令提示
-│   ├── core/               # LLM 客户端、流式协议、配置、生命周期
+│   ├── core/               # LLM 客户端、流式事件、配置、审批
 │   ├── observability/      # trace 记录
 │   └── skill/              # 技能加载
-├── eval/                   # 本地 harness 与 SWE-bench 容器执行
+├── eval/                   # SWE-bench 容器评测与消融
 ├── test/                   # pytest 单元与集成测试
 └── requirements.txt
 ```
@@ -265,6 +248,7 @@ python -m pytest test/
 - Landlock 启动器、读写围栏、后端选择；
 - Bash 在围栏内的执行与拒绝识别；
 - Web 模式/权限契约、历史管理与补丁提取；
+- 容器路径守卫、用量汇总与消融配置；
 - 技能命令的命中、注入、热更新与坏技能容错。
 
 沙箱相关集成用例需要 Linux Landlock 支持。
@@ -294,12 +278,10 @@ python -m pytest test/
 
 | 模块 | 内容 |
 | --- | --- |
-| `agents/agent/` | `SimpleAgent`、`ReActAgent`、`ReflectionAgent`、`PlanSolveAgent` 四种 Agent 实现 |
-| `agents/core/` | `exceptions.py`、`lifecycle.py`、`llm_error.py`、`session_store.py`、`streaming.py` 等基础协议与运行时 |
+| `agents/core/` | `exceptions.py`、`llm_error.py`、`streaming.py` 等基础协议与运行时 |
 | `agents/observability/` | `trace_logger.py`，JSONL / HTML trace 记录 |
 | `agents/skill/` | `loader.py`，技能加载（供技能命令使用） |
 | `agents/tools/` | `circuit_breaker.py`、`errors.py`、`response.py` 等工具基础设施 |
-| `agents/tools/builtin/` | `calculator.py`、`devlog_tool.py`、`task_tool.py`、`todowrite_tool.py` 等通用工具 |
 | 工程基础 | `.env.example`、原始依赖声明等 |
 
 ### 本项目完全自研
@@ -308,13 +290,13 @@ python -m pytest test/
 | --- | --- |
 | `agents/agent/code_agent.py` | 编码智能体主循环：Function Calling、流式事件、工具执行、步数与 Token 预算、收尾兜底、摘要 usage 记账与 trace |
 | `agents/core/mode.py` | `AgentMode`（plan / build / trusted）与 `ModeGuard`：模式到策略的映射、批准目录、审批入口 |
-| `agents/core/approval.py` | 审批请求与决策模型、控制台审批器、无交互默认拒绝 |
+| `agents/core/approval.py` | 审批请求与决策模型、无交互默认拒绝 |
 | `agents/web/` | 页面、会话与 SSE、AskUser 多题选择卡片、web 审批适配 |
 | `agents/fs/` | 路径身份解析、读写策略、可读/可写根、`read_all` |
 | `agents/sandbox/` | Landlock / bwrap 后端、Landlock 启动器、后端选择与通用 `argv` 包装 |
 | `agents/cli/` | 输入框命令识别与未知命令提示 |
 | `agents/tools/builtin/` 新增 | `bash_tool.py`、`grep_tool.py`、`glob_tool.py`、`fs_access.py` |
-| `eval/` | SWE-bench 风格 harness、Docker 实例沙箱、容器版工具、预测生成、补丁提取与判定 |
+| `eval/` | SWE-bench 容器评测、消融、Docker 实例沙箱、容器版工具、预测生成、补丁提取与判定 |
 | `test/` | 模式、策略、审批、工具、沙箱、Web 契约、上下文与评测相关测试 |
 | 文档 | `README.md` |
 
@@ -329,20 +311,16 @@ python -m pytest test/
 | `agents/context/builder.py` | 重写为 `ContextBuilder`：上下文组装、token 计量、截断与摘要编排；召回改由 `Recall` 工具承担 |
 | `agents/context/pruner.py` | 裁剪模块：对所有工具消息统一做中间裁剪，不改写 history |
 | `agents/context/summary.py` | 摘要模块：遮蔽、选区、普通/增量摘要 prompt、主 LLM 调用与降级 |
-| `agents/context/truncator.py` | 删除；工具结果全文进入历史 |
-| `agents/context/token_counter.py` | 删除；Token 计量职责已迁入 `ContextBuilder` |
 | `agents/core/llm.py` | 新增带工具调用的流式接口 |
 | `agents/core/llm_adapters.py` | OpenAI 适配器支持流式工具调用、思考过程与用量统计 |
 | `agents/core/llm_response.py` | 新增流式 chunk 类型、工具调用结构、`reasoning_content` |
-| `agents/tools/base.py` | 新增 `access_kind` / `path_params` 能力元数据与 `brief()` 结果摘要 |
-| `agents/tools/registry.py` | 工具名大小写不敏感索引、查找、注销与熔断器键归一 |
-| `agents/tools/tool_filter.py` | 只读/全量/自定义过滤器改为大小写不敏感，移除技能工具白名单 |
-| `agents/tools/builtin/__init__.py` | 导出 `BashTool`、`GrepTool`、`GlobTool`、`RecallTool`，移除 `SkillTool` 导出 |
+| `agents/tools/base.py` | 新增 `access_kind` / `path_params` 能力元数据 |
+| `agents/tools/registry.py` | 工具名大小写不敏感索引、查找与熔断器键归一 |
+| `agents/tools/builtin/__init__.py` | 只导出存留的 `Read` / `Write` / `Edit` / `Bash` / `Grep` / `Glob` / `Recall` 工具 |
 | `agents/tools/builtin/recall_tool.py` | 历史召回工具：按 `HistoryManager` 下标取回原文或内容切片，不接入沙箱与 `ModeGuard` |
 | `agents/tools/builtin/file_tools.py` | Read/Write/Edit 接入路径身份、读写鉴权与审批；写入为直接覆盖 + 路径串行化，保 BOM 与换行风格 |
 | `agents/skill/loader.py` | 改为技能命令加载器：按 frontmatter `name` 扫描、按需读取正文、每次调用重扫，处理同名与坏文件 |
-| `agents/tools/builtin/skill_tool.py` | 删除；技能改由斜杠命令注入 |
-| `main.py` | 从 `SimpleAgent` 改为 `CodeAgent` 流式入口；注册命令、模式守卫与工具策略 |
+| `main.py` | Web 服务入口：CodeAgent 流式循环、命令识别、模式守卫与工具策略 |
 | `requirements.txt` | 调整依赖下限，移除 `tiktoken`，补充 `PyYAML`，测试/评测依赖标注为可选 |
 | `.gitignore` | 增加运行日志、评测产物、`.opencode/`、临时文件等忽略项 |
 
