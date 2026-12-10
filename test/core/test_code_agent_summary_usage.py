@@ -98,9 +98,6 @@ class _TraceRecorder:
 def _config(**overrides):
     return Config(
         trace_enabled=False,
-        subagent_enabled=False,
-        todowrite_enabled=False,
-        devlog_enabled=False,
         context_summary_enabled=True,
         context_window=100,
         compression_threshold=0.5,

@@ -77,47 +77,6 @@ class HelloAgentsLLM:
         # 最后一次调用的统计信息（用于流式调用）
         self.last_call_status: Optional[StreamStats] = None
 
-    def think(self, messages: List[Dict[str, str]], temperature: Optional[float] = None) -> Iterator[str]:
-        """
-        调用大语言模型进行思考，并返回流式响应。
-        这是主要的调用方法，默认使用流式响应以获得更好的用户体验。
-
-        Args:
-            messages: 消息列表
-            temperature: 温度参数，如果未提供则使用初始化时的值
-
-        Yields:
-            str: 流式响应的文本片段
-
-        Note:
-            流式调用结束后，可通过 llm.last_call_stats 获取统计信息
-        """
-
-        print(f"🧠 正在调用 {self.model} 模型...")
-
-        # 准备参数
-        kwargs = {
-            "temperature": temperature if temperature is not None else self.temperature,
-        }
-        if self.max_tokens:
-            kwargs["max_tokens"] = self.max_tokens
-
-        try:
-            print("✅ 大语言模型响应成功:")
-            for chunk in self._adapter.stream_invoke(messages, **kwargs):
-                # print是控制台展示，yield是后续调用，两者不冲突
-                print(chunk, end="", flush=True)
-                yield chunk
-            print() # 换行
-
-            # 保留统计信息
-            if hasattr(self._adapter, "last_stats"):
-                self.last_call_stats = self._adapter.last_stats
-
-        except Exception as e:
-            print(f"❌ 调用LLM API时发生错误: {e}")
-            raise
-
     def invoke(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
         """
         非流式调用LLM，返回完整响应对象。
@@ -147,36 +106,6 @@ class HelloAgentsLLM:
         call_kwargs.update(kwargs)
 
         return self._retry_with_back_off(self._adapter.invoke, messages, **call_kwargs)
-
-    def stream_invoke(self, messages: List[Dict[str, str]], **kwargs) -> Iterator[str]:
-        """
-        流式调用LLM的别名方法，与think方法功能相同。
-        保持向后兼容性。
-
-        Args:
-            messages: 消息列表
-            **kwargs: 其他参数
-
-        Yields:
-            str: 流式响应的文本片段
-
-        Note:
-            流式调用结束后，可通过 llm.last_call_stats 获取统计信息
-        """
-        temperature = kwargs.pop("temperature", self.temperature)
-
-        # 准备参数
-        call_kwargs = {}
-        if self.max_tokens:
-            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
-        call_kwargs.update(kwargs)
-
-        for chunk in self._adapter.stream_invoke(messages, temperature=temperature, **kwargs):
-            yield chunk
-
-        # 保存统计信息
-        if hasattr(self._adapter, "last_stats"):
-            self.last_call_stats = self._adapter.last_stats
 
     def invoke_with_tools(
         self,

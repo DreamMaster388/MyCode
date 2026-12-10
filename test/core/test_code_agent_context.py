@@ -69,9 +69,6 @@ class _ConcludeLLM(_RecordingLLM):
 def _config() -> Config:
     return Config(
         trace_enabled=False,
-        subagent_enabled=False,
-        todowrite_enabled=False,
-        devlog_enabled=False,
     )
 
 

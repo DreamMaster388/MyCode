@@ -1,16 +1,13 @@
 """审批请求与批准决策的单元测试。
 
 覆盖 Step 7: 策略内不询问、ONCE/ALWAYS/DENY 语义、plan 写不可审批、
-默认 handler fail-closed, 以及 ConsoleApprovalHandler 的输入解析。
+默认 handler fail-closed。
 """
-import io
-
 import pytest
 
 from agents.core.approval import (
     ApprovalDecision,
     ApprovalRequest,
-    ConsoleApprovalHandler,
     DenyAllHandler,
     approval_root,
 )
@@ -205,40 +202,3 @@ def test_approval_root_uses_directory_itself(sandbox):
     target = resolve_path(str(outside), str(ws))
 
     assert approval_root(target).target_key == str(outside.resolve())
-
-
-# ---------------- ConsoleApprovalHandler ----------------
-
-@pytest.mark.parametrize("answer,expected", [
-    ("o\n", ApprovalDecision.ONCE),
-    ("a\n", ApprovalDecision.ALWAYS),
-    ("d\n", ApprovalDecision.DENY),
-    ("\n", ApprovalDecision.DENY),
-    ("x\n", ApprovalDecision.DENY),
-    ("", ApprovalDecision.DENY),
-])
-def test_console_approval_choices(sandbox, answer, expected):
-    ws, outside = sandbox
-    output = io.StringIO()
-    handler = ConsoleApprovalHandler(
-        input_stream=io.StringIO(answer), output_stream=output
-    )
-
-    verdict = handler.decide(_request(ws, outside / "secret.txt"))
-
-    assert verdict is expected
-
-
-def test_console_prompt_shows_paths(sandbox):
-    ws, outside = sandbox
-    output = io.StringIO()
-    handler = ConsoleApprovalHandler(
-        input_stream=io.StringIO("d\n"), output_stream=output
-    )
-
-    handler.decide(_request(ws, outside / "secret.txt"))
-    prompt = output.getvalue()
-
-    assert str(outside.resolve()) in prompt
-    assert "secret.txt" in prompt
-    assert "[o]" in prompt and "[a]" in prompt and "[d]" in prompt
