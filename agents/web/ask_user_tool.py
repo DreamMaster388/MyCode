@@ -62,7 +62,6 @@ class AskUserTool(Tool):
                 "fails; do not ask the same question again in this run — "
                 "continue with a sensible default or explain what you need."
             ),
-            expandable=False,
         )
         self._requester = requester
 

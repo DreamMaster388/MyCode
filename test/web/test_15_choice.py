@@ -176,11 +176,6 @@ def test_tool_schema_exposes_questions_object_array():
     assert items["properties"]["options"]["type"] == "array"
     assert items["properties"]["options"]["items"] == {"type": "string"}
 
-    schema = tool.to_openai_schema()
-    questions = schema["function"]["parameters"]["properties"]["questions"]
-    assert questions["type"] == "array"
-    assert questions["items"]["type"] == "object"
-
 
 class _CapturingLLM:
     """捕获 agent 实际发给模型的 tools schema。"""
@@ -215,15 +210,7 @@ def test_agent_sends_questions_object_array_schema():
     agent = CodeAgent(
         name="schema-check",
         llm=llm,
-        config=Config(
-            trace_enabled=False,
-            subagent_enabled=False,
-            todowrite_enabled=False,
-            devlog_enabled=False,
-            context_summary_enabled=False,
-            context_truncation_enabled=False,
-            context_recall_enabled=False,
-        ),
+        config=Config(trace_enabled=False),
         tool_registry=registry,
         max_steps=2,
     )
@@ -293,68 +280,14 @@ def test_web_factory_registers_ask_user(tmp_path, monkeypatch):
         tool = session.agent.tool_registry.get_tool("AskUser")
         assert tool is not None
         assert tool.name == "AskUser"
+        names = {item.name for item in session.agent.tool_registry.get_all_tools()}
+        assert names == {"Read", "Write", "Edit", "Bash", "Grep", "Glob", "AskUser"}
     finally:
         session.shutdown()
 
 
-def test_eval_and_builtin_do_not_register_ask_user(tmp_path, monkeypatch):
+def test_builtin_does_not_export_ask_user():
     import agents.tools.builtin as builtin
-    import eval.agent_runner as eval_runner
 
-    class FakeLLM:
-        model = "fake-model"
-
-        def __init__(self, *args, **kwargs):
-            pass
-
-    monkeypatch.setattr(eval_runner, "HelloAgentsLLM", FakeLLM)
-    workdir = tmp_path / "eval-work"
-    workdir.mkdir()
-
-    agent = eval_runner.build_agent(str(workdir), max_steps=1)
-
-    assert agent.tool_registry.get_tool("AskUser") is None
     assert "AskUserTool" not in getattr(builtin, "__all__", [])
     assert not hasattr(builtin, "AskUserTool")
-
-
-def test_object_array_tools_are_not_declared_as_string_arrays(tmp_path):
-    from agents.agent.code_agent import CodeAgent
-    from agents.core.config import Config
-    from agents.tools.builtin import TodoWriteTool
-    from agents.tools.registry import ToolRegistry
-
-    todo = TodoWriteTool(
-        project_root=str(tmp_path),
-        persistence_dir=str(tmp_path / "todos"),
-    )
-    for tool, field in ((todo, "todos"),):
-        prop = tool.to_openai_schema()["function"]["parameters"]["properties"][field]
-        assert prop["type"] == "array"
-        assert prop.get("items") != {"type": "string"}
-
-    llm = _CapturingLLM()
-    registry = ToolRegistry()
-    registry.register_tool(todo)
-    agent = CodeAgent(
-        name="object-array-check",
-        llm=llm,
-        config=Config(
-            trace_enabled=False,
-            subagent_enabled=False,
-            todowrite_enabled=False,
-            devlog_enabled=False,
-            context_summary_enabled=False,
-            context_truncation_enabled=False,
-            context_recall_enabled=False,
-        ),
-        tool_registry=registry,
-        max_steps=2,
-    )
-
-    assert list(agent.stream_run("hi"))
-
-    by_name = {tool["function"]["name"]: tool for tool in llm.tools}
-    for name, field in (("TodoWrite", "todos"),):
-        prop = by_name[name]["function"]["parameters"]["properties"][field]
-        assert prop.get("items") != {"type": "string"}

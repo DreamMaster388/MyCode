@@ -1,6 +1,5 @@
 """B1 单实例编排：容器内运行 CodeAgent 并产出 model_patch + 诊断。
 
-与 `agent_runner.py` 的区别：
 - Agent 的工具全部是"容器版"，读写/执行都发生在 SWE-bench 实例容器 /testbed 内。
 - 只负责"产补丁 + 产诊断"，判定仍交给官方 swebench harness。
 """
@@ -118,9 +117,6 @@ def build_agent(
 
     common = dict(
         trace_enabled=False,
-        subagent_enabled=False,
-        todowrite_enabled=False,
-        devlog_enabled=False,
     )
     if ablation is None:
         config = Config(

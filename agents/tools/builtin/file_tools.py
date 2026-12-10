@@ -70,8 +70,7 @@ class ReadTool(Tool, _FsTool):
     ):
         super().__init__(
             name="Read",
-            description="读取文件内容或列出目录内容，支持行号范围和元数据缓存",
-            expandable=False
+            description="读取文件内容或列出目录内容，支持行号范围和元数据缓存"
         )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
         self.registry = registry
@@ -296,8 +295,7 @@ class WriteTool(Tool, _FsTool):
     ):
         super().__init__(
             name="Write",
-            description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM",
-            expandable=False
+            description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM"
         )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
         self.registry = registry
@@ -408,8 +406,7 @@ class EditTool(Tool, _FsTool):
     ):
         super().__init__(
             name="Edit",
-            description="精确替换文件内容；保留原有 BOM 与换行风格",
-            expandable=False
+            description="精确替换文件内容；保留原有 BOM 与换行风格"
         )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
         self.registry = registry

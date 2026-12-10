@@ -13,9 +13,6 @@ def _agent(recall: bool) -> CodeAgent:
         config=Config(
             context_recall_enabled=recall,
             trace_enabled=False,
-            subagent_enabled=False,
-            todowrite_enabled=False,
-            devlog_enabled=False,
         ),
         max_steps=1,
     )
@@ -24,13 +21,13 @@ def _agent(recall: bool) -> CodeAgent:
 def test_recall_tool_registered_when_switch_on():
     agent = _agent(True)
 
-    assert "Recall" in agent.tool_registry.list_tools()
+    assert agent.tool_registry.get_tool("Recall") is not None
 
 
 def test_recall_tool_absent_when_switch_off():
     agent = _agent(False)
 
-    assert "Recall" not in agent.tool_registry.list_tools()
+    assert agent.tool_registry.get_tool("Recall") is None
 
 
 def test_recall_tool_schema_visible_when_switch_on():

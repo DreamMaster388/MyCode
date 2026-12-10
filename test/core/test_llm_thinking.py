@@ -86,11 +86,3 @@ def test_non_stream_invoke_falls_back_to_choice_level_reasoning():
     response = adapter.invoke([{"role": "user", "content": "hi"}])
 
     assert response.reasoning_content == "备选推理"
-
-
-def test_legacy_stream_invoke_collects_reasoning():
-    adapter = _adapter([_chunk(reasoning="推", content=None), _chunk(content="答")])
-
-    assert list(adapter.stream_invoke([{"role": "user", "content": "hi"}])) == ["答"]
-
-    assert adapter.last_status.reasoning_content == "推"

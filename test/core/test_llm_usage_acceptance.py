@@ -148,17 +148,6 @@ def test_r2_non_stream_calls_use_shared_parser():
         assert result.usage["cache_hit_available"] is True
 
 
-def test_r2_legacy_stream_invoke_uses_shared_parser():
-    adapter = _adapter([_chunk("hi"), _chunk(usage=_usage_obj())])
-
-    list(adapter.stream_invoke([{"role": "user", "content": "hi"}]))
-
-    usage = adapter.last_status.usage
-    assert usage["input_tokens"] == 100
-    assert usage["cache_hit_tokens"] == 40
-    assert usage["cache_hit_available"] is True
-
-
 def test_r2_stream_invoke_with_tools_done_chunk_carries_new_fields():
     adapter = _adapter([_chunk("hi"), _chunk(usage=_usage_obj())])
 
@@ -231,15 +220,6 @@ def test_r8_total_tokens_falls_back_to_input_plus_output():
 
 # ============================================================ 流式降级 ====
 # 响应 usage 缺失 / 末 chunk 无 usage：不抛异常，usage 降级为空（调用方按 0 计）。
-
-def test_stream_invoke_without_usage_does_not_break_and_reports_empty():
-    # chunk 带 usage=None 以及完全没有 usage 属性两种 SDK 形态。
-    adapter = _adapter([_chunk("hi", usage=None), _chunk("there")])
-
-    list(adapter.stream_invoke([{"role": "user", "content": "hi"}]))
-
-    assert adapter.last_status.usage == {}
-
 
 def test_stream_invoke_with_tools_last_chunk_without_usage_yields_empty_usage():
     adapter = _adapter([_chunk("hi", usage=None), _chunk("done")])

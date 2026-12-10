@@ -70,9 +70,6 @@ def build_agent(workspace: Path | str, approval_handler: Optional[ApprovalHandle
 
     config = Config(
         trace_enabled=True,
-        devlog_enabled=False,
-        todowrite_enabled=False,
-        subagent_enabled=False,
     )
     return CodeAgent(
         name="CodingAgent",

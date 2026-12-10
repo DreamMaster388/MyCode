@@ -68,9 +68,6 @@ def _agent(llm) -> CodeAgent:
     registry.register_tool(_NoopTool())
     config = Config(
         trace_enabled=False,
-        subagent_enabled=False,
-        todowrite_enabled=False,
-        devlog_enabled=False,
     )
     return CodeAgent(
         name="tool-usage",

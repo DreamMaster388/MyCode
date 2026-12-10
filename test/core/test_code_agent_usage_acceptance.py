@@ -61,9 +61,6 @@ class _FakeLLM:
 def _config():
     return Config(
         trace_enabled=False,
-        subagent_enabled=False,
-        todowrite_enabled=False,
-        devlog_enabled=False,
     )
 
 

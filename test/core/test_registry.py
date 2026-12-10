@@ -8,7 +8,7 @@ from agents.tools.response import ToolResponse
 
 class _EchoTool(Tool):
     def __init__(self, name: str = "Echo"):
-        super().__init__(name=name, description="echo", expandable=False)
+        super().__init__(name=name, description="echo")
 
     def get_parameters(self) -> List[ToolParameter]:
         return []
@@ -37,10 +37,3 @@ def test_execute_tool_resolves_case():
     registry.register_tool(_EchoTool("Grep"))
     response = registry.execute_tool("grep", {})
     assert response.text == "ok"
-
-
-def test_unregister_is_case_insensitive():
-    registry = ToolRegistry()
-    registry.register_tool(_EchoTool("Glob"))
-    registry.unregister("gLoB")
-    assert registry.get_tool("Glob") is None

@@ -22,7 +22,7 @@ class _ContainerTool(Tool):
     path_params: tuple[str, ...] = ()
 
     def __init__(self, name: str, description: str, sandbox: DockerSandbox) -> None:
-        super().__init__(name=name, description=description, expandable=False)
+        super().__init__(name=name, description=description)
         self.sandbox = sandbox
 
     @staticmethod

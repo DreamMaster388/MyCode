@@ -243,3 +243,10 @@ def test_guard_denial_maps_to_access_denied(tool_cls, params):
     assert resp.status is ToolStatus.ERROR
     assert resp.error_info["code"] == ToolErrorCode.ACCESS_DENIED
     assert guard.DENIAL_MARKER in resp.text
+
+
+def test_container_tools_exclude_ask_user():
+    from eval.container_tools import CONTAINER_TOOL_NAMES
+
+    assert set(CONTAINER_TOOL_NAMES) == {"Read", "Write", "Edit", "Bash", "Grep", "Glob"}
+    assert "AskUser" not in CONTAINER_TOOL_NAMES

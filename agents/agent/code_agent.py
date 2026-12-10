@@ -1,4 +1,4 @@
-from typing import Optional, Iterator, TYPE_CHECKING, List, Dict, Any, AsyncGenerator, Iterable
+from typing import Optional, Iterator, TYPE_CHECKING, List, Dict, Any
 import json
 
 from ..core.agent import Agent
@@ -7,7 +7,6 @@ from ..core.config import Config
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
-from ..core.lifecycle import LifecycleHook
 from ..context.usage import ContextUsageTracker
 
 

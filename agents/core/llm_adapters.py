@@ -61,30 +61,16 @@ class BaseLLMAdapter(ABC):
         self.timeout = timeout
         self.model = model
         self._client = None
-        self._async_client = None
 
     @abstractmethod
     def create_client(self) -> Any:
         """ 创建客户端实例 """
         pass
 
-    def create_async_client(self) -> Any:
-        """ 创建异步客户端实例(子类可选实现)"""
-        return None
-
     @abstractmethod
     def invoke(self, message: List[Dict], **kwargs) -> LLMResponse:
         """ 非流式调用 """
         # invoke 一次性返回完整结果，包括content+tool_calls+usage统计+耗时等元数据，消费者一次性拿到完整结果
-
-    @abstractmethod
-    def stream_invoke(self, message: List[Dict], **kwargs) -> Iterable[str]:
-        """ 流式调用，返回生成器 """
-        # stream_invoke 只能陆续返回字符串，消费者只能边拿数据边消费，结束时才能拿到完整结果
-
-    async def async_stream_invoke(self, message: List[Dict], **kwargs) -> Iterable[str]:
-        """ 异步流式调用(子类可以实现真正的异步) """
-        pass
 
     @abstractmethod
     def invoke_with_tools(self, message: List[Dict], tools: List[Dict], **kwargs) -> LLMToolResponse:
@@ -136,17 +122,6 @@ class OpenAIAdapter(BaseLLMAdapter):
             default_headers=self._default_headers or None
         )
 
-    def create_async_client(self) -> Any:
-        """ 创建OpenAI异步客户端 """
-        from openai import AsyncOpenAI
-
-        return AsyncOpenAI(
-            api_key=self.api_key,
-            base_url=self.base_url,
-            timeout=self.timeout,
-            default_headers=self._default_headers or None
-        )
-
     def invoke(self, messages: List[Dict], **kwargs) -> LLMResponse:
         """ 非流式调用 """
         if not self._client:
@@ -175,65 +150,6 @@ class OpenAIAdapter(BaseLLMAdapter):
 
             return LLMResponse(
                 content=content,
-                model=self.model,
-                usage=usage,
-                latency_ms=latency_ms,
-                reasoning_content=reasoning_content
-            )
-
-        except LLMException:
-            raise  # 已经是统一异常，直接透传
-        except Exception as e:
-            raise self._map_error(e)
-
-    def stream_invoke(self, messages: List[Dict], **kwargs) -> Iterable[str]:
-        """ 流式调用 """
-        if not self._client:
-            self._client = self.create_client()
-
-        start_time = time.time()
-
-        try:
-            # 开启流式后，会返回一个迭代器，需要遍历拿到里面的内容
-            response = self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                stream=True,
-                **kwargs
-            )
-
-            collected_content = []
-            reasoning_content = None
-            usage = {}
-
-            for chunk in response:
-                # choices这个属性未必存在，以None为默认值避免流中断
-                choices = getattr(chunk, "choices", None)
-                if choices:
-                    delta = getattr(choices[0], "delta", None)
-                    if delta is not None:
-                        # 提取内容
-                        content = getattr(delta, "content", None)
-                        if content:
-                            collected_content.append(content)
-                            # yield 阶段性return，stream_invoke调用时，每生成一个chunk，就供消费者消费
-                            yield content
-
-                        # 推理过程：有字段就采集，不看模型名
-                        reasoning_delta = getattr(delta, "reasoning_content", None)
-                        if reasoning_delta:
-                            if reasoning_content is None:
-                                reasoning_content = ""
-                            reasoning_content += reasoning_delta
-
-                # 提取usage(流式最后一个chunk可能包含)
-                if hasattr(chunk, 'usage') and chunk.usage:
-                    usage = _parse_usage(chunk.usage)
-
-            latency_ms = int((time.time() - start_time) * 1000)
-
-            # 返回统计信息
-            self.last_status = StreamStats(
                 model=self.model,
                 usage=usage,
                 latency_ms=latency_ms,
