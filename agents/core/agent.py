@@ -1,29 +1,24 @@
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any, Union, TYPE_CHECKING, AsyncGenerator
-import asyncio
+from typing import Optional, List, Dict, Any, TYPE_CHECKING
+
 from .message import Message
 from .llm import HelloAgentsLLM
 from .config import Config
-from .lifecycle import AgentEvent, EventType, LifecycleHook, ExecutionContext
-from .mode import AgentMode, ModeGuard
+from .mode import ModeGuard
 
 if TYPE_CHECKING:
     from ..tools.registry import ToolRegistry
     from ..observability.trace_logger import TraceLogger
-    from ..tools.tool_filter import ToolFilter
+
 
 class Agent(ABC):
-    """Agent基类
+    """Agent 基类
 
     集成能力：
     - HistoryManager: 原始记录与摘要存储
     - ContextBuilder: 上下文组装与 token 计量
     - TraceLogger: 可观测性（JSONL + HTML）
     - ToolRegistry: 工具管理（可选）
-
-    向后兼容：
-    - self._history 属性仍然可用（通过 property 代理）
-    - add_message/clear_history/get_history 方法保持不变
     """
 
     def __init__(
@@ -46,7 +41,7 @@ class Agent(ABC):
         # 执行入口守卫: 未显式提供时默认 build; 要与工具共用同一 policy 请显式传入。
         self.mode_guard = mode_guard or ModeGuard()
 
-        # 新增：上下文工程组件
+        # 上下文工程组件
         from ..context.history import HistoryManager
         from ..context.builder import ContextBuilder
 
@@ -55,7 +50,7 @@ class Agent(ABC):
             self.history_manager, self.config, self.llm
         )
 
-        # 新增：可观测性组件
+        # 可观测性组件
         from ..observability.trace_logger import TraceLogger
         self.trace_logger: Optional[TraceLogger] = None
         if self.config.trace_enabled:
@@ -64,7 +59,7 @@ class Agent(ABC):
                 sanitize=self.config.trace_sanitize,
                 html_include_raw_response=self.config.trace_html_include_raw_response
             )
-            #记录会话开始
+            # 记录会话开始
             self.trace_logger.log_event(
                 "session_start",
                 {
@@ -84,39 +79,10 @@ class Agent(ABC):
             "duration_seconds": 0
         }
 
-        # 新增：子代理机制组件
-        if self.config.subagent_enabled and self.tool_registry:
-            self._register_task_tool()
-
-        # 新增：TodoWrite 进度管理组件
-        if self.config.todowrite_enabled and self.tool_registry:
-            self._register_todowrite_tool()
-
-        # 新增：DevLog 开发日志组件
-        if self.config.devlog_enabled and self.tool_registry:
-            self._register_devlog_tool()
-
-    def set_mode(self, mode: AgentMode) -> None:
-        """切换运行模式(plan/build)。"""
-        self.mode_guard.set_mode(mode)
-
-    @property
-    def _history(self) -> List[Message]:
-        """向后兼容：通过 property 代理到 HistoryManager"""
-        return self.history_manager.get_history()
-
-    @_history.setter
-    def _history(self, value: List[Message]):
-        """向后兼容：允许直接设置历史"""
-        self.history_manager.clear()
-        for msg in value:
-            self.history_manager.append(msg)
-
     @abstractmethod
     def run(self, input_text: str, **kwargs) -> str:
         """运行Agent（同步版本）"""
         pass
-
 
     def add_message(self, message: Message):
         """添加消息到历史记录"""
@@ -128,14 +94,10 @@ class Agent(ABC):
     def __repr__(self) -> str:
         return self.__str__()
 
-    # ==================== 工具调用通用能力（从 FunctionCallAgent 提取）====================
+    # ==================== 工具调用通用能力 ====================
 
     def _build_tool_schemas(self) -> List[Dict[str, Any]]:
         """构建工具 JSON Schema
-
-        统一的工具 schema 构建逻辑，支持：
-        - Tool 对象（带参数定义）
-        - 函数工具（简化注册）
 
         Returns:
             工具 schema 列表
@@ -145,7 +107,6 @@ class Agent(ABC):
 
         schemas: List[Dict[str, Any]] = []
 
-        # 1. 处理 Tool 对象
         for tool in self.tool_registry.get_all_tools():
             properties: Dict[str, Any] = {}
             required: List[str] = []
@@ -181,27 +142,6 @@ class Agent(ABC):
             if required:
                 schema["function"]["parameters"]["required"] = required
             schemas.append(schema)
-
-        # 2. 处理函数工具
-        function_map = getattr(self.tool_registry, "_functions", {})
-        for name, info in function_map.items():
-            schemas.append({
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "description": info.get("description", ""),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "input": {
-                                "type": "string",
-                                "description": "输入文本"
-                            },
-                        },
-                        "required": ["input"]
-                    }
-                }
-            })
 
         return schemas
 
@@ -276,10 +216,6 @@ class Agent(ABC):
     def _execute_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> str:
         """执行工具调用并返回字符串结果
 
-        统一的工具执行逻辑，支持：
-        - Tool 对象（带类型转换）
-        - 函数工具（简化调用）
-
         Args:
             tool_name: 工具名称
             arguments: 工具参数
@@ -290,89 +226,22 @@ class Agent(ABC):
         if not self.tool_registry:
             return "❌ 错误：未配置工具注册表"
 
-        # 1. 尝试执行 Tool 对象
         tool = self.tool_registry.get_tool(tool_name)
+        if not tool:
+            return f"❌ 错误：未找到工具 '{tool_name}'"
 
-        if tool:
-            try:
-                typed_arguments = self._convert_parameter_types(tool_name, arguments)
-                response = self.tool_registry.execute_tool(tool_name, typed_arguments)
+        try:
+            typed_arguments = self._convert_parameter_types(tool_name, arguments)
+            response = self.tool_registry.execute_tool(tool_name, typed_arguments)
 
-                # 根据状态添加前缀
-                from ..tools.response import ToolStatus
-                if response.status == ToolStatus.ERROR:
-                    error_code = response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
-                    return f"❌ 错误 [{error_code}]: {response.text}"
-                elif response.status == ToolStatus.PARTIAL:
-                    return f"⚠️ 部分成功: {response.text}"
+            # 根据状态添加前缀
+            from ..tools.response import ToolStatus
+            if response.status == ToolStatus.ERROR:
+                error_code = response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
+                return f"❌ 错误 [{error_code}]: {response.text}"
+            elif response.status == ToolStatus.PARTIAL:
+                return f"⚠️ 部分成功: {response.text}"
 
-                else:
-                    return response.text
-            except Exception as e:
-                return f"❌ 工具调用失败：{e}"
-
-        # 2. 尝试执行函数工具
-        func = self.tool_registry.get_function(tool_name)
-        if func:
-            try:
-                input_text = arguments.get("input", "")
-                response = self.tool_registry.execute_tool(tool_name, input_text)
-
-                # 根据状态添加前缀
-                from ..tools.response import ToolStatus
-                if response.status == ToolStatus.ERROR:
-                    error_code = response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
-                    return f"❌ 错误 [{error_code}]: {response.text}"
-                elif response.status == ToolStatus.PARTIAL:
-                    return f"⚠️ 部分成功: {response.text}"
-                else:
-                    return response.text
-            except Exception as exc:
-                return f"❌ 工具调用失败：{exc}"
-        return f"❌ 错误：未找到工具 '{tool_name}'"
-
-    # ==================== 子代理机制 ====================
-    def run_as_subagent(
-        self,
-        task: str,
-        tool_filter: Optional['ToolFilter'] = None,
-        return_summary: bool = True,
-        max_steps_override: Optional[int] = None
-    ) -> Dict[str, Any]:
-        """作为子代理运行（上下文隔离模式）
-
-                特性：
-                - 上下文隔离：创建独立的历史记录，不污染主 Agent 上下文
-                - 工具过滤：可选的工具访问控制
-                - 摘要返回：返回结构化摘要而非完整历史
-                - 状态恢复：执行后自动恢复原始状态
-
-                Args:
-                    task: 子任务描述
-                    tool_filter: 工具过滤器（可选），用于限制可用工具
-                    return_summary: 是否返回摘要（True）或完整结果（False）
-                    max_steps_override: 覆盖最大步数（可选）
-
-                Returns:
-                    {
-                        "success": bool,           # 是否成功完成
-                        "summary": str,            # 任务摘要（如果 return_summary=True）
-                        "result": str,             # 完整结果（如果 return_summary=False）
-                        "metadata": {              # 执行元数据
-                            "steps": int,          # 执行步数
-                            "tokens": int,         # 消耗 Token 数（估算）
-                            "duration_seconds": float,  # 执行时长
-                            "tools_used": List[str],    # 使用的工具列表
-                            "error": Optional[str]      # 错误信息（如果失败）
-                        }
-                    }
-                """
-
-    def _register_task_tool(self):
-        pass
-
-    def _register_todowrite_tool(self):
-        pass
-
-    def _register_devlog_tool(self):
-        pass
+            return response.text
+        except Exception as e:
+            return f"❌ 工具调用失败：{e}"

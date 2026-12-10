@@ -42,7 +42,6 @@ class RecallTool(Tool):
 
 只给 id 时返回整条消息；offset 与 length 同时给出时返回对应片段；
 任一缺失时回退为整条消息。""",
-            expandable=False,
         )
         self.history = history
 

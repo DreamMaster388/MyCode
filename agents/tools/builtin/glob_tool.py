@@ -20,9 +20,10 @@ class GlobTool(Tool, _FsTool):
                  policy=None,
                  policy_provider=None,
                  access_guard=None):
-        super().__init__(name="Glob", 
-                         description="Search for files matching a pattern in the working directory and return the names of the files found.", 
-                         expandable=False)
+        super().__init__(
+            name="Glob",
+            description="Search for files matching a pattern in the working directory and return the names of the files found.",
+        )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
         self.registry = registry
 

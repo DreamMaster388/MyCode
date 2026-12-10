@@ -1,6 +1,6 @@
-"""工具注册表 - HelloAgents原生工具系统"""
-import time
-from typing import Optional, Any, Dict, Callable
+"""工具注册表：注册、查找、执行与列举。"""
+import json
+from typing import Optional
 
 from .base import Tool
 from .circuit_breaker import CircuitBreaker
@@ -9,18 +9,13 @@ from .response import ToolResponse
 
 
 class ToolRegistry:
-    """
-    HelloAgents工具注册表
+    """工具注册表。
 
-    提供工具的注册、管理和执行功能。
-    支持两种工具注册方式：
-    1. Tool对象注册（推荐）
-    2. 函数直接注册（简便）
+    工具按注册名保存，查找大小写不敏感；执行时受熔断器保护。
     """
 
     def __init__(self, circuit_breaker: Optional[CircuitBreaker] = None):
         self._tools: dict[str, Tool] = {}
-        self._functions: dict[str, dict[str, Any]] = {}
 
         # 工具名大小写索引: 小写名 -> 注册时的规范名，用于大小写不敏感查找。
         self._name_index: dict[str, str] = {}
@@ -38,35 +33,15 @@ class ToolRegistry:
 
     def _canonical(self, name: str) -> Optional[str]:
         """把任意大小写的工具名解析为注册时的规范名（大小写不敏感）。"""
-        if name in self._tools or name in self._functions:
+        if name in self._tools:
             return name
         canonical = self._name_index.get(name.lower())
-        if canonical is not None and (canonical in self._tools or canonical in self._functions):
+        if canonical is not None and canonical in self._tools:
             return canonical
         return None
 
-    def register_tool(self, tool: Tool, auto_expand: bool = True):
-        """
-        注册Tool对象
-
-        Args:
-            tool: Tool实例
-            auto_expand: 是否自动展开可展开的工具（默认True）
-        """
-        # 检查工具是否可展开
-        if auto_expand and hasattr(tool, 'expandable') and tool.expandable:
-            expanded_tools = tool.get_expanded_tools()
-            if expanded_tools:
-                # 注册所有展开的子工具
-                for sub_tool in expanded_tools:
-                    if sub_tool.name in self._tools:
-                        print(f"⚠️ 警告：工具 '{sub_tool.name}' 已存在，将被覆盖。")
-                    self._tools[sub_tool.name] = sub_tool
-                    self._index_name(sub_tool.name)
-                print(f"✅ 工具 '{tool.name}' 已展开为 {len(expanded_tools)} 个独立工具")
-                return
-
-        # 普通工具或不展开的工具
+    def register_tool(self, tool: Tool) -> None:
+        """注册 Tool 对象；同名注册会覆盖并告警。"""
         if tool.name in self._tools:
             print(f"⚠️ 警告：工具 '{tool.name}' 已存在，将被覆盖。")
 
@@ -74,87 +49,10 @@ class ToolRegistry:
         self._index_name(tool.name)
         print(f"✅ 工具 '{tool.name}' 已注册。")
 
-    def register_function(
-        self,
-        func: Callable,
-        name: Optional[str] = None,
-        description: Optional[str] = None
-    ):
-        """
-        直接注册函数作为工具（简便方式）
-
-        支持两种调用方式：
-        1. 传统方式：register_function(name, description, func)
-        2. 新方式：register_function(func, name=None, description=None)
-           - 自动从函数名和 docstring 提取信息
-
-        Args:
-            func: 工具函数
-            name: 工具名称（可选，默认使用函数名）
-            description: 工具描述（可选，默认使用函数 docstring）
-
-        使用示例:
-            def my_tool(input: str) -> str:
-                '''这是我的工具'''
-                return f"处理: {input}"
-            registry.register_function(my_tool)
-            # 或者指定名称和描述
-            registry.register_function(my_tool, name="custom_name", description="自定义描述")
-        """
-
-        # 兼容旧的调用方式：register_function(name, description, func)
-        if isinstance(func, str) and callable(description):
-            # 旧方式：第一个参数是 name，第二个是 description，第三个是 func
-            name, description, func = func, name, description
-
-        # 自动提取名称
-        if name is None:
-            name = func.__name__
-
-        # 自动提取描述
-        if description is None:
-            import inspect
-            doc = inspect.getdoc(func)
-            if doc:
-                # 提取第一行作为描述
-                description = doc.split('\n')[0].strip()
-            else:
-                description = f"执行 {name}"
-
-        if name in self._functions:
-            print(f"⚠️ 警告：工具 '{name}' 已存在，将被覆盖。")
-
-        self._functions[name] = {
-            "description": description,
-            "func": func
-        }
-        self._index_name(name)
-        print(f"✅ 函数工具 '{name}' 已注册。")
-
-    def unregister(self, name: str):
-        """注销工具（大小写不敏感）"""
-        canonical = self._canonical(name) or name
-        if canonical in self._tools:
-            del self._tools[canonical]
-            self._name_index.pop(canonical.lower(), None)
-            print(f"🗑️ 工具 '{canonical}' 已注销。")
-        elif canonical in self._functions:
-            del self._functions[canonical]
-            self._name_index.pop(canonical.lower(), None)
-            print(f"🗑️ 工具 '{canonical}' 已注销。")
-        else:
-            print(f"⚠️ 工具 '{name}' 不存在。")
-
     def get_tool(self, name: str) -> Optional[Tool]:
-        """获取Tool对象（大小写不敏感）"""
+        """获取 Tool 对象（大小写不敏感）。"""
         canonical = self._canonical(name)
         return self._tools.get(canonical) if canonical else None
-
-    def get_function(self, name: str) -> Optional[Callable]:
-        """获取工具函数（大小写不敏感）"""
-        canonical = self._canonical(name)
-        func_info = self._functions.get(canonical) if canonical else None
-        return func_info["func"] if func_info else None
 
     def execute_tool(self, name: str, input_text) -> ToolResponse:
         """
@@ -182,20 +80,21 @@ class ToolRegistry:
                 }
             )
 
-        # 执行工具
-        response = None
-
-        # 优先查找Tool对象（新协议）
-        if canonical in self._tools:
+        if canonical not in self._tools:
+            response = ToolResponse.error(
+                code=ToolErrorCode.NOT_FOUND,
+                message=f"未找到名为 '{name}' 的工具",
+                context={"tool_name": name}
+            )
+        else:
             tool = self._tools[canonical]
             try:
                 # 解析参数（支持 JSON 字符串或字典）
-                import json
                 if isinstance(input_text, str):
                     try:
                         parameters = json.loads(input_text)
                     except json.JSONDecodeError:
-                        # 如果不是JSON,作为普通字符串处理
+                        # 如果不是 JSON，作为普通字符串处理
                         parameters = {"input": input_text}
                 elif isinstance(input_text, dict):
                     parameters = input_text
@@ -211,79 +110,15 @@ class ToolRegistry:
                     context={"tool_name": name, "input": input_text}
                 )
 
-        # 查找函数工具（自动包装为新协议）
-        elif canonical in self._functions:
-            func = self._functions[canonical]["func"]
-            start_time = time.time()
-
-            try:
-                result = func(input_text)
-                elapsed_ms = int((time.time() - start_time) * 1000)
-
-                # 包装为 ToolResponse
-                response = ToolResponse.success(
-                    text=str(result),
-                    data={"output": result},
-                    stats={"time_ms": elapsed_ms},
-                    context={"tool_name": name, "input": input_text}
-                )
-            except Exception as e:
-                elapsed_ms = int((time.time() - start_time) * 1000)
-                response = ToolResponse.error(
-                    code=ToolErrorCode.EXECUTION_ERROR,
-                    message=f"函数执行失败: {str(e)}",
-                    stats={"time_ms": elapsed_ms},
-                    context={"tool_name": name, "input": input_text}
-                )
-
-        # 工具不存在
-        else:
-            response = ToolResponse.error(
-                code=ToolErrorCode.NOT_FOUND,
-                message=f"未找到名为 '{name}' 的工具",
-                context={"tool_name": name}
-            )
-
         # 记录熔断器结果
         self.circuit_breaker.record_result(canonical, response)
 
         return response
 
-    def get_tools_description(self) -> str:
-        """
-        获取所有可用工具的格式化描述字符串
-
-        Returns:
-            工具描述字符串，用于构建提示词
-        """
-        descriptions = []
-
-        # Tool对象描述
-        for tool in self._tools.values():
-            descriptions.append(f"- {tool.name}: {tool.description}")
-
-        # 函数工具描述
-        for name, info in self._functions.items():
-            descriptions.append(f"- {name}: {info['description']}")
-
-        return "\n".join(descriptions) if descriptions else "暂无可用工具"
-
-    def list_tools(self) -> list[str]:
-        """列出所有工具名称"""
-        return list(self._tools.keys()) + list(self._functions.keys())
-
     def get_all_tools(self) -> list[Tool]:
-        """获取所有Tool对象"""
+        """获取所有 Tool 对象"""
         return list(self._tools.values())
 
-    def clear(self):
-        """清空所有工具"""
-        self._tools.clear()
-        self._functions.clear()
-        self._name_index.clear()
-        print("🧹 所有工具已清空。")
-
-    # ==================== 全局注册表 ====================
 
 # 全局工具注册表
 global_registry = ToolRegistry()

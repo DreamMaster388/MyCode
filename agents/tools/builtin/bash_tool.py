@@ -20,8 +20,7 @@ class BashTool(Tool):
         super().__init__(name="Bash",
                          description="Execute a shell command in the project's " \
                          "working directory and return its output. Use this to run build/test/lint commands, " \
-                         "install dependencies, inspect the environment, and automate any task operable from the terminal.",
-                         expandable=False)
+                         "install dependencies, inspect the environment, and automate any task operable from the terminal.")
         self.registry = registry
         # 与文件工具/ModeGuard 共享同一策略与同一根
         self.policy = policy or build_policy(SandboxMode.WORKSPACE_WRITE, project_root)

@@ -19,9 +19,10 @@ class GrepTool(Tool, _FsTool):
                  policy=None,
                  policy_provider=None,
                  access_guard=None):
-        super().__init__(name="Grep", 
-                         description="Search for a pattern in files within the project's working directory and return matching lines.", 
-                         expandable=False)
+        super().__init__(
+            name="Grep",
+            description="Search for a pattern in files within the project's working directory and return matching lines.",
+        )
         self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
         self.registry = registry
 
