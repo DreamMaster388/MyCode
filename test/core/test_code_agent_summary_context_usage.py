@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
     LLMStreamChunk,
@@ -92,19 +92,17 @@ class _NoopTool(Tool):
 
 
 def _config(**overrides) -> Config:
-    values = dict(
-        trace_enabled=False,
-    )
-    values.update(overrides)
-    return Config(**values)
+    return Config(trace={"enabled": False}, **overrides)
 
 
 def _summary_config() -> Config:
-    return _config(
-        context_summary_enabled=True,
-        context_window=100,
-        compression_threshold=0.5,
-        context_summary_keep_rounds=2,
+    return Config(
+        trace={"enabled": False},
+        context={
+            "window": 100,
+            "compression_threshold": 0.5,
+            "summary": {"enabled": True, "keep_rounds": 2},
+        },
     )
 
 

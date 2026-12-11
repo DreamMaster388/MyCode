@@ -62,7 +62,7 @@ def outside(tmp_path):
 
 def wrap_factory(monkeypatch, tmp_path, tool_name, arguments):
     import agents.web.agent_factory as factory
-    from agents.core.config import Config as RealConfig
+    from agents.core.app_config import Config as RealConfig
 
     monkeypatch.setattr(
         factory, "HelloAgentsLLM", make_llm(tool_name, arguments)
@@ -70,7 +70,7 @@ def wrap_factory(monkeypatch, tmp_path, tool_name, arguments):
     monkeypatch.setattr(
         factory, "Config",
         lambda **kwargs: RealConfig(
-            trace_dir=str(tmp_path / "traces"), **kwargs
+            trace={"enabled": True, "dir": str(tmp_path / "traces")}
         ),
     )
     return factory

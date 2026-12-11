@@ -3,7 +3,7 @@ import json
 
 from ..core.agent import Agent
 from ..core.llm import HelloAgentsLLM
-from ..core.config import Config
+from ..core.app_config import Config
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
@@ -58,11 +58,6 @@ class CodeAgent(Agent):
         self._run_index = 0
         self._usage_tracker = ContextUsageTracker()
 
-        # 历史召回：开关打开时把 Recall 工具交给模型
-        if self.config.context_recall_enabled and self.tool_registry:
-            from ..tools.builtin.recall_tool import RecallTool
-
-            self.tool_registry.register_tool(RecallTool(self.history_manager))
 
     # ------------- 主循环 -------------
     def run(self, input_text: str, **kwargs) -> str:

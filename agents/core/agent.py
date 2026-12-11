@@ -3,7 +3,7 @@ from typing import Optional, List, Dict, Any, TYPE_CHECKING
 
 from .message import Message
 from .llm import HelloAgentsLLM
-from .config import Config
+from .app_config import Config
 from .mode import ModeGuard
 
 if TYPE_CHECKING:
@@ -41,23 +41,26 @@ class Agent(ABC):
         # 执行入口守卫: 未显式提供时默认 build; 要与工具共用同一 policy 请显式传入。
         self.mode_guard = mode_guard or ModeGuard()
 
-        # 上下文工程组件
+        # 上下文工程组件：工厂按开关装配，关闭的功能不实例化
         from ..context.history import HistoryManager
-        from ..context.builder import ContextBuilder
+        from ..context.factory import build_context_components
 
         self.history_manager = HistoryManager()
-        self.context_builder = ContextBuilder(
-            self.history_manager, self.config, self.llm
+        components = build_context_components(
+            self.config, self.history_manager, self.llm
         )
+        self.context_builder = components.builder
+        if components.recall_tool is not None and self.tool_registry is not None:
+            self.tool_registry.register_tool(components.recall_tool)
 
         # 可观测性组件
         from ..observability.trace_logger import TraceLogger
         self.trace_logger: Optional[TraceLogger] = None
-        if self.config.trace_enabled:
+        if self.config.trace.enabled:
             self.trace_logger = TraceLogger(
-                output_dir=self.config.trace_dir,
-                sanitize=self.config.trace_sanitize,
-                html_include_raw_response=self.config.trace_html_include_raw_response
+                output_dir=self.config.trace.dir,
+                sanitize=self.config.trace.sanitize,
+                html_include_raw_response=self.config.trace.html_include_raw_response
             )
             # 记录会话开始
             self.trace_logger.log_event(

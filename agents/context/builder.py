@@ -8,7 +8,7 @@
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core.config import Config
+from ..core.app_config import Config
 from ..core.message import Message
 from .history import HistoryManager
 from .pruner import ContextPruner
@@ -22,12 +22,13 @@ class ContextBuilder:
         self,
         history: HistoryManager,
         config: Config,
-        llm=None,
+        pruner: Optional[ContextPruner] = None,
+        summarizer: Optional[ContextSummarizer] = None,
     ):
         self.history = history
         self.config = config
-        self.pruner = ContextPruner(config)
-        self.summarizer = ContextSummarizer(config, llm)
+        self.pruner = pruner
+        self.summarizer = summarizer
         # 最近一次 build 触发的摘要结果；由调用方消费一次后清空
         self._last_summary_outcome: Optional[SummaryOutcome] = None
         # 最近一次 build 返回列表的逐条类别标注；由调用方消费一次后清空
@@ -58,12 +59,10 @@ class ContextBuilder:
         self._last_context_labels = []
 
         messages = self.history.get_history()
-        truncate = self.config.context_truncation_enabled
-        summarize = self.config.context_summary_enabled
 
-        if truncate:
+        if self.pruner is not None:
             messages = self.pruner.prune(messages)
-        if summarize:
+        if self.summarizer is not None:
             messages = self.summarizer.apply_summary_masking(messages)
             if (
                 self._visible_assistant_count(messages) >= 2
@@ -79,9 +78,6 @@ class ContextBuilder:
                 self.history.append(outcome.message)
                 self._last_summary_outcome = outcome
                 messages = [outcome.message] + keep
-        if not summarize:
-            # 如果没有启用摘要，则删除历史中的摘要信息，这个分支只会在会话配置中途改变时触发
-            messages = [message for message in messages if message.role != "summary"]
 
         context: List[Dict[str, Any]] = []
         labels: List[str] = []
@@ -196,6 +192,8 @@ class ContextBuilder:
         整个视图加 extra 都按尾部估算，锚点总量按 0 计。
         """
         self._sync_token_state()
+        if self.summarizer is None:
+            return False
         if messages is None:
             messages = self._current_view()
         char_count, byte_count = self._estimated_tail(messages, extra_messages)
@@ -208,17 +206,15 @@ class ContextBuilder:
         )
         return (
             prompt_tokens + char_tokens
-            > self.config.context_window * self.config.compression_threshold
-            or prompt_tokens + byte_tokens > self.config.context_window
+            > self.config.context.window * self.config.context.compression_threshold
+            or prompt_tokens + byte_tokens > self.config.context.window
         )
 
     def _current_view(self) -> List[Message]:
         """按当前配置生成实际发送视图（裁剪 + 摘要遮蔽）。"""
         messages = self.history.get_history()
-        if self.config.context_truncation_enabled:
+        if self.pruner is not None:
             messages = self.pruner.prune(messages)
-        if self.config.context_summary_enabled:
+        if self.summarizer is not None:
             messages = self.summarizer.apply_summary_masking(messages)
-        else:
-            messages = [message for message in messages if message.role != "summary"]
         return messages

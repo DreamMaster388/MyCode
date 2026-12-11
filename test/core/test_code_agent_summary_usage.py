@@ -1,6 +1,6 @@
 """摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.stream_run）。"""
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
     LLMStreamChunk,
@@ -97,12 +97,12 @@ class _TraceRecorder:
 
 def _config(**overrides):
     return Config(
-        trace_enabled=False,
-        context_summary_enabled=True,
-        context_window=100,
-        compression_threshold=0.5,
-        context_summary_keep_rounds=2,
-        **overrides,
+        trace={"enabled": False},
+        context={
+            "window": 100,
+            "compression_threshold": 0.5,
+            "summary": {"enabled": True, "keep_rounds": 2},
+        },
     )
 
 

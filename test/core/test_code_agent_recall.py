@@ -1,6 +1,6 @@
 """CodeAgent 按 context_recall_enabled 注册 Recall 工具。"""
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.message import Message
 from agents.tools.registry import ToolRegistry
 
@@ -11,8 +11,8 @@ def _agent(recall: bool) -> CodeAgent:
         llm=object(),
         tool_registry=ToolRegistry(),
         config=Config(
-            context_recall_enabled=recall,
-            trace_enabled=False,
+            context={"recall": {"enabled": recall}},
+            trace={"enabled": False},
         ),
         max_steps=1,
     )

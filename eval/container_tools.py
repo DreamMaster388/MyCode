@@ -12,7 +12,6 @@ from agents.tools.base import Tool, ToolParameter
 from agents.tools.errors import ToolErrorCode
 from agents.tools.response import ToolResponse
 
-from .ablation_config import ALLOWED_TOOLS
 from .container_path_guard import DENIAL_MARKER, DENY_EXIT
 from .docker_sandbox import DockerSandbox
 
@@ -223,7 +222,7 @@ class ContainerGlobTool(_ContainerTool):
         return ToolResponse.error(code=ToolErrorCode.EXECUTION_ERROR, message=(res.err or res.out).strip())
 
 
-CONTAINER_TOOL_NAMES = ALLOWED_TOOLS
+CONTAINER_TOOL_NAMES = ("Read", "Write", "Edit", "Bash", "Grep", "Glob")
 
 _TOOL_FACTORIES = {
     "Read": ContainerReadTool,

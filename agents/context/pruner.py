@@ -8,7 +8,7 @@
 
 from typing import List, Optional
 
-from ..core.config import Config
+from ..core.app_config import Config
 from ..core.message import Message
 
 
@@ -38,11 +38,11 @@ class ContextPruner:
 
     def _prune(self, content: str, index: int) -> Optional[str]:
         """工具消息统一中间裁剪：保留头尾，中间放 marker。"""
-        if len(content) < self.config.context_truncation_threshold:
+        if len(content) < self.config.context.truncation.threshold:
             return None
 
-        head = self.config.context_truncation_head_chars
-        tail = self.config.context_truncation_tail_chars
+        head = self.config.context.truncation.head_chars
+        tail = self.config.context.truncation.tail_chars
         removed = len(content) - head - tail
         marker = (
             f"已裁剪，详情参见记忆{index}中偏移{head}，长度{removed}"

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -77,7 +77,7 @@ class _NoopTool(Tool):
 
 def _config() -> Config:
     return Config(
-        trace_enabled=False,
+        trace={"enabled": False},
     )
 
 

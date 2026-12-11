@@ -2,8 +2,9 @@
 import pytest
 
 from agents.context.builder import ContextBuilder
+from agents.context.factory import build_context_components
 from agents.context.history import HistoryManager
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse
 from agents.core.message import Message
 
@@ -31,8 +32,36 @@ class _FakeSummaryLLM:
         )
 
 
+def _config(**overrides) -> Config:
+    truncation = {
+        "enabled": overrides.pop("context_truncation_enabled", False),
+        "threshold": overrides.pop("context_truncation_threshold", 2000),
+        "head_chars": overrides.pop("context_truncation_head_chars", 1500),
+        "tail_chars": overrides.pop("context_truncation_tail_chars", 500),
+    }
+    summary = {
+        "enabled": overrides.pop("context_summary_enabled", False),
+        "keep_rounds": overrides.pop("context_summary_keep_rounds", 10),
+    }
+    recall = {"enabled": overrides.pop("context_recall_enabled", False)}
+    context = {
+        "window": overrides.pop("context_window", 128000),
+        "compression_threshold": overrides.pop("compression_threshold", 0.8),
+        "truncation": truncation,
+        "summary": summary,
+        "recall": recall,
+    }
+    return Config(context=context, **overrides)
+
+
+def _builder_from(config: Config, llm=None, history=None) -> ContextBuilder:
+    return build_context_components(
+        config, history or HistoryManager(), llm
+    ).builder
+
+
 def _builder() -> ContextBuilder:
-    return ContextBuilder(HistoryManager(), Config())
+    return _builder_from(_config())
 
 
 def _contents(context):
@@ -40,31 +69,25 @@ def _contents(context):
 
 
 def _pruning_builder(**overrides) -> ContextBuilder:
-    config = {
+    values = {
+        "context_truncation_enabled": True,
         "context_truncation_threshold": 20,
         "context_truncation_head_chars": 10,
         "context_truncation_tail_chars": 5,
     }
-    config.update(overrides)
-    return ContextBuilder(
-        HistoryManager(),
-        Config(context_truncation_enabled=True, **config),
-    )
+    values.update(overrides)
+    return _builder_from(_config(**values))
 
 
 def _summary_builder(llm=None, **overrides) -> ContextBuilder:
-    config = {
+    values = {
         "context_window": 100,
         "compression_threshold": 0.5,
         "context_summary_enabled": True,
         "context_summary_keep_rounds": 2,
     }
-    config.update(overrides)
-    return ContextBuilder(
-        HistoryManager(),
-        Config(**config),
-        llm=llm or _FakeSummaryLLM(),
-    )
+    values.update(overrides)
+    return _builder_from(_config(**values), llm or _FakeSummaryLLM())
 
 
 def _seed_three_rounds(builder: ContextBuilder) -> None:
@@ -111,12 +134,12 @@ def test_build_preserves_tool_calls_and_tool_call_id():
     assert context[1] == {"role": "tool", "content": "ok", "tool_call_id": "c1"}
 
 
-def test_all_switches_off_drops_summary_messages():
+def test_all_switches_off_sends_summary_as_user():
     builder = _builder()
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
 
-    assert _contents(builder.build("SYS")) == ["SYS", "m0"]
+    assert _contents(builder.build("SYS")) == ["SYS", "m0", "S"]
 
 
 def test_build_labels_match_sent_view():
@@ -134,14 +157,8 @@ def test_build_labels_match_sent_view():
 
 
 def test_build_labels_follow_pruned_view():
-    builder = ContextBuilder(
-        HistoryManager(),
-        Config(
-            context_truncation_enabled=True,
-            context_truncation_threshold=100,
-            context_truncation_head_chars=10,
-            context_truncation_tail_chars=5,
-        ),
+    builder = _pruning_builder(
+        context_truncation_threshold=100,
     )
     builder.history.append(Message("x" * 100, "tool", tool_call_id="c1"))
 
@@ -181,7 +198,7 @@ def test_all_switches_off_does_not_warn(capsys):
 
 
 def test_summary_switch_on_masks_replaced_messages(capsys):
-    builder = ContextBuilder(HistoryManager(), Config(context_summary_enabled=True))
+    builder = _summary_builder()
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
 
@@ -194,7 +211,7 @@ def test_summary_switch_on_masks_replaced_messages(capsys):
 
 
 def test_summary_switch_on_fronts_summary_before_unmasked_messages():
-    builder = ContextBuilder(HistoryManager(), Config(context_summary_enabled=True))
+    builder = _summary_builder()
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("m1", "assistant"))
     builder.history.append(Message("S", "summary", replace=[0]))
@@ -210,7 +227,7 @@ def test_summary_switch_on_fronts_summary_before_unmasked_messages():
 
 
 def test_summary_masking_does_not_alter_history():
-    builder = ContextBuilder(HistoryManager(), Config(context_summary_enabled=True))
+    builder = _summary_builder()
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
 
@@ -222,7 +239,7 @@ def test_summary_masking_does_not_alter_history():
 
 
 def test_summary_masking_does_not_touch_extra_messages():
-    builder = ContextBuilder(HistoryManager(), Config(context_summary_enabled=True))
+    builder = _summary_builder()
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
     extra = [{"role": "user", "content": "E"}]
@@ -237,85 +254,13 @@ def test_summary_masking_does_not_touch_extra_messages():
     "switch",
     ["context_truncation_enabled", "context_recall_enabled"],
 )
-def test_non_summary_switch_still_drops_summary(switch, capsys):
-    builder = ContextBuilder(HistoryManager(), Config(**{switch: True}))
+def test_non_summary_switch_still_sends_summary_as_user(switch, capsys):
+    builder = _builder_from(_config(**{switch: True}))
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
 
-    assert _contents(builder.build("SYS")) == ["SYS", "m0"]
+    assert _contents(builder.build("SYS")) == ["SYS", "m0", "S"]
     assert capsys.readouterr().out == ""
-
-
-def test_config_pruning_defaults():
-    config = Config()
-
-    assert config.context_truncation_threshold == 2000
-    assert config.context_truncation_head_chars == 1500
-    assert config.context_truncation_tail_chars == 500
-    assert config.context_truncation_enabled is False
-
-
-def test_config_keeps_valid_pruning_values():
-    config = Config(
-        context_truncation_threshold=100,
-        context_truncation_head_chars=60,
-        context_truncation_tail_chars=40,
-        context_truncation_enabled=True,
-    )
-
-    assert config.context_truncation_threshold == 100
-    assert config.context_truncation_head_chars == 60
-    assert config.context_truncation_tail_chars == 40
-    assert config.context_truncation_enabled is True
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"context_truncation_threshold": 0},
-        {"context_truncation_head_chars": -1},
-        {"context_truncation_tail_chars": -1},
-        {"context_truncation_head_chars": 2000, "context_truncation_tail_chars": 500},
-    ],
-)
-def test_invalid_pruning_config_falls_back_to_defaults(overrides):
-    config = Config(context_truncation_enabled=True, **overrides)
-
-    assert config.context_truncation_enabled is True
-    assert config.context_truncation_threshold == 2000
-    assert config.context_truncation_head_chars == 1500
-    assert config.context_truncation_tail_chars == 500
-
-
-def test_invalid_pruning_config_resets_all_three_values():
-    config = Config(
-        context_truncation_threshold=100,
-        context_truncation_head_chars=-1,
-        context_truncation_tail_chars=40,
-    )
-
-    assert config.context_truncation_threshold == 2000
-    assert config.context_truncation_head_chars == 1500
-    assert config.context_truncation_tail_chars == 500
-
-
-def test_config_summary_keep_rounds_defaults_to_ten():
-    assert Config().context_summary_keep_rounds == 10
-
-
-def test_config_keeps_valid_summary_keep_rounds():
-    assert Config(context_summary_keep_rounds=3).context_summary_keep_rounds == 3
-
-
-@pytest.mark.parametrize("keep_rounds", [0, -1])
-def test_invalid_summary_keep_rounds_falls_back_to_ten(keep_rounds):
-    config = Config(
-        context_summary_enabled=True,
-        context_summary_keep_rounds=keep_rounds,
-    )
-
-    assert config.context_summary_keep_rounds == 10
-    assert config.context_summary_enabled is True
 
 
 def test_pruner_keeps_short_tool_content():
@@ -458,7 +403,7 @@ def test_pruner_tail_zero_keeps_trailing_newline():
     assert context[-1]["content"] == expected
 
 
-def test_pruner_marker_index_includes_summary_before_dropping_it():
+def test_pruner_marker_index_includes_summary_when_summary_is_sent():
     builder = _pruning_builder()
     builder.history.append(Message("u", "user"))
     builder.history.append(Message("S", "summary", replace=[0]))
@@ -476,7 +421,12 @@ def test_pruner_marker_index_includes_summary_before_dropping_it():
         + "T" * 5
     )
     assert context[-1]["content"] == expected
-    assert [message["role"] for message in context] == ["user", "assistant", "tool"]
+    assert [message["role"] for message in context] == [
+        "user",
+        "user",
+        "assistant",
+        "tool",
+    ]
 
 
 def test_pruner_does_not_touch_non_tool_messages():
@@ -616,14 +566,13 @@ def test_build_normal_summary_uses_llm_content_and_usage():
 
 
 def test_build_normal_summary_degrades_without_llm():
-    builder = ContextBuilder(
-        HistoryManager(),
-        Config(
+    builder = _builder_from(
+        _config(
             context_window=100,
             compression_threshold=0.5,
             context_summary_enabled=True,
             context_summary_keep_rounds=2,
-        ),
+        )
     )
     _seed_three_rounds(builder)
     builder.record_prompt_tokens(51)
@@ -742,7 +691,7 @@ def test_build_uses_incremental_summary_when_old_summary_exists():
     assert "u4" in user_prompt
 
     # 下一次 build 不触发时，遮蔽仍把旧摘要的遮蔽集隐藏起来。
-    follow_up = ContextBuilder(builder.history, builder.config)
+    follow_up = _builder_from(builder.config, history=builder.history)
     assert _contents(follow_up.build("SYS")) == [
         "SYS",
         SUMMARY_CONTENT,
@@ -754,14 +703,13 @@ def test_build_uses_incremental_summary_when_old_summary_exists():
 
 
 def test_build_incremental_summary_degrades_without_llm():
-    builder = ContextBuilder(
-        HistoryManager(),
-        Config(
+    builder = _builder_from(
+        _config(
             context_window=100,
             compression_threshold=0.5,
             context_summary_enabled=True,
             context_summary_keep_rounds=2,
-        ),
+        )
     )
     builder.history.append(Message("m0", "user"))
     builder.history.append(Message("S1", "summary", replace=[0]))
@@ -868,7 +816,7 @@ def test_summary_generation_keeps_extra_messages_temporary():
 
 
 def test_switch_off_keeps_long_tool_content():
-    builder = ContextBuilder(HistoryManager(), Config())
+    builder = _builder()
     builder.history.append(Message("u", "user"))
     builder.history.append(Message("a", "assistant"))
     original = "H" * 10 + "M" * 35 + "T" * 5
@@ -904,14 +852,14 @@ def test_build_returns_a_new_list_each_call():
 
 
 def _token_builder(**overrides) -> ContextBuilder:
-    config = {
-        "context_summary_enabled": True,
-        "context_window": 100,
-        "compression_threshold": 0.5,
-        "context_summary_keep_rounds": 2,
-    }
-    config.update(overrides)
-    return ContextBuilder(HistoryManager(), Config(**config))
+    config = _config(
+        context_summary_enabled=True,
+        context_window=100,
+        compression_threshold=0.5,
+        context_summary_keep_rounds=2,
+        **overrides,
+    )
+    return _builder_from(config)
 
 
 def _anchor_view(builder: ContextBuilder, prompt_tokens: int = 0) -> None:

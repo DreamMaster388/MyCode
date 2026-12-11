@@ -16,21 +16,26 @@ from agents.web.session import BindConfig, WebSession
 
 
 def test_port_defaults_to_8000():
-    assert resolve_port(None, {}) == 8000
+    assert resolve_port(None, 8000) == 8000
 
 
-def test_cli_port_beats_env_port():
-    assert resolve_port("9123", {"MYCODE_WEB_PORT": "7000"}) == 9123
+def test_cli_port_beats_config_port():
+    assert resolve_port("9123", 7000) == 9123
 
 
-def test_env_port_used_without_cli_arg():
-    assert resolve_port(None, {"MYCODE_WEB_PORT": "7000"}) == 7000
+def test_config_port_used_without_cli_arg():
+    assert resolve_port(None, 7000) == 7000
+
+
+def test_env_port_is_ignored(monkeypatch):
+    monkeypatch.setenv("MYCODE_WEB_PORT", "9000")
+    assert resolve_port(None, 7000) == 7000
 
 
 @pytest.mark.parametrize("bad", ["abc", "0", "70000", "80.5", "-1"])
 def test_invalid_port_is_rejected(bad):
     with pytest.raises(ConfigError):
-        resolve_port(bad, {})
+        resolve_port(bad, 8000)
 
 
 def test_port_in_use_is_reported():

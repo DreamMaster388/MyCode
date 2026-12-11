@@ -1,11 +1,15 @@
 """ContextSummarizer 摘要遮蔽算法契约。"""
 from agents.context.summary import ContextSummarizer
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.message import Message
 
 
+def _config(keep_rounds: int = 10) -> Config:
+    return Config(context={"summary": {"keep_rounds": keep_rounds}})
+
+
 def _summarizer() -> ContextSummarizer:
-    return ContextSummarizer(Config())
+    return ContextSummarizer(_config())
 
 
 def test_no_summary_keeps_order_and_returns_new_list():
@@ -126,7 +130,7 @@ def test_select_region_a_greater_than_config_keeps_configured_rounds():
         Message("u4", "user", id=4),
         Message("a5", "assistant", id=5),
     ]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=2))
+    summarizer = ContextSummarizer(_config(2))
 
     selected, keep = summarizer.select_summary_region(messages)
 
@@ -141,7 +145,7 @@ def test_select_region_a_equal_two_yields_oldest_round():
         Message("u2", "user", id=2),
         Message("a3", "assistant", id=3),
     ]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=10))
+    summarizer = ContextSummarizer(_config(10))
 
     selected, keep = summarizer.select_summary_region(messages)
 
@@ -159,7 +163,7 @@ def test_select_region_with_summary_keeps_summary_in_selected():
         Message("u5", "user", id=5),
         Message("a6", "assistant", id=6),
     ]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=2))
+    summarizer = ContextSummarizer(_config(2))
 
     selected, keep = summarizer.select_summary_region(messages)
 
@@ -173,7 +177,7 @@ def test_select_region_without_user_before_boundary_does_not_retreat():
         Message("a2", "assistant", id=1),
         Message("a3", "assistant", id=2),
     ]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=2))
+    summarizer = ContextSummarizer(_config(2))
 
     selected, keep = summarizer.select_summary_region(messages)
 
@@ -188,7 +192,7 @@ def test_select_region_keep_rounds_is_configurable():
         Message("u2", "user", id=2),
         Message("a3", "assistant", id=3),
     ]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=1))
+    summarizer = ContextSummarizer(_config(1))
 
     selected, keep = summarizer.select_summary_region(messages)
 
@@ -204,7 +208,7 @@ def test_select_region_does_not_mutate_input():
         Message("a3", "assistant", id=3),
     ]
     snapshot = [message.to_dict() for message in messages]
-    summarizer = ContextSummarizer(Config(context_summary_keep_rounds=2))
+    summarizer = ContextSummarizer(_config(2))
 
     summarizer.select_summary_region(messages)
 

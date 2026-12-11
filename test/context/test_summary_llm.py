@@ -1,6 +1,6 @@
 """普通摘要生成契约（Seam 1：ContextSummarizer 公开方法）。"""
 from agents.context.summary import ContextSummarizer
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse
 from agents.core.message import Message
 
