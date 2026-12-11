@@ -1,6 +1,6 @@
 """CodeAgent 上下文行为：工具结果全文进入下一次请求。"""
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -68,7 +68,7 @@ class _ConcludeLLM(_RecordingLLM):
 
 def _config() -> Config:
     return Config(
-        trace_enabled=False,
+        trace={"enabled": False},
     )
 
 
@@ -104,9 +104,14 @@ def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
 def test_agent_records_prompt_tokens_on_builder():
     registry = ToolRegistry()
     registry.register_tool(_LongOutputTool("ok"))
-    config = _config()
-    config.context_window = 30
-    config.compression_threshold = 0.5
+    config = Config(
+        trace={"enabled": False},
+        context={
+            "window": 30,
+            "compression_threshold": 0.5,
+            "summary": {"enabled": True},
+        },
+    )
     agent = CodeAgent(
         name="context-check",
         llm=_RecordingLLM(),

@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 from ..cli.registry import CommandRegistry
 from ..context.history import HistoryManager
 from ..core.approval import ApprovalHandler
+from ..core.app_config import Config
 from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
 from ..fs import FsTarget, PathError, is_within, resolve_path
@@ -103,9 +104,14 @@ class WebSession:
         startup_dir: str,
         bind: BindConfig,
         agent_builder: Optional[AgentBuilder] = None,
+        config: Optional[Config] = None,
     ) -> None:
         self.startup_dir = Path(startup_dir).resolve()
         self.bind = bind
+        self.config = config or Config(
+            trace={"enabled": False},
+            tools={"AskUser": {"enabled": True}},
+        )
         self.workspaces: list[Path] = []
         self.current: Optional[Path] = None
         self._agent_builder = agent_builder
@@ -1030,7 +1036,7 @@ class WebSession:
 
     def _build_agent(self, target: Path):
         """构造 agent；运行期输出由进程级静默流统一丢弃。"""
-        builder = self._agent_builder or _default_builder()
+        builder = self._agent_builder or _default_builder(self.config)
         try:
             return builder(target, self._new_approval_handler())
         except Exception as exc:
@@ -1089,7 +1095,9 @@ def _expand_skill(skill, request: str) -> str:
     return f"{block}\n\n{request}" if request else block
 
 
-def _default_builder() -> AgentBuilder:
+def _default_builder(config: Config) -> AgentBuilder:
     from .agent_factory import build_agent
 
-    return build_agent
+    return lambda workspace, handler: build_agent(
+        workspace, handler, config=config
+    )

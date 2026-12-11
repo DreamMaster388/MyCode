@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from ..core.config import Config
+from ..core.app_config import Config
 from ..core.message import Message
 
 
@@ -214,7 +214,7 @@ class ContextSummarizer:
             if message.role == "assistant"
         ]
         keep_rounds = min(
-            self.config.context_summary_keep_rounds, len(assistant_indexes) - 1
+            self.config.context.summary.keep_rounds, len(assistant_indexes) - 1
         )
         if keep_rounds < 1:
             return [], visible

@@ -1,11 +1,10 @@
-"""B1 单实例编排：容器内运行 CodeAgent 并产出 model_patch + 诊断。
+"""worker 单实例执行：在容器内运行 Agent，产出补丁与诊断。
 
-- Agent 的工具全部是"容器版"，读写/执行都发生在 SWE-bench 实例容器 /testbed 内。
-- 只负责"产补丁 + 产诊断"，判定仍交给官方 swebench harness。
+不加载数据集、不读写本地实验记录、不判分、不办汇总；平台负责这些编排。
 """
+
 from __future__ import annotations
 
-import os
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -15,22 +14,15 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
-from agents.core.llm import HelloAgentsLLM
-from agents.core.mode import AgentMode, ModeGuard
-from agents.fs import SandboxMode, build_policy
+from agents.core.app_config import Config, ConfigError
+from agents.core.llm_factory import build_llm
+from agents.core.security import build_security
 from agents.tools.registry import ToolRegistry
 
-from .ablation_config import ALLOWED_TOOLS, AblationConfig
-from .ablation_prompt import build_system_prompt
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import CONTAINER_WORKDIR, DockerSandbox
-from .swebench_io import eval_activation_prefix, image_for
+from .swebench_io import eval_activation_prefix
 from .usage_summary import empty_context_usage
-
-DEFAULT_MODEL_NAME = os.environ.get("LLM_MODEL_ID", "codeagent")
-
-SYSTEM_PROMPT = build_system_prompt(ALLOWED_TOOLS, recall_enabled=True)
 
 _TEST_CMD_RE = re.compile(r"\b(pytest|unittest|tox|nose|py\.test)\b|manage\.py\s+test")
 
@@ -88,63 +80,33 @@ class InstrumentedCodeAgent(CodeAgent):
         return result
 
 
-def _context_flags(ablation: Optional[AblationConfig]) -> Dict[str, bool]:
-    if ablation is None:
-        return {"truncation": True, "summary": False, "recall": True}
-    return {
-        "truncation": ablation.context.truncation,
-        "summary": ablation.context.summary,
-        "recall": ablation.context.recall,
-    }
+def _enabled_container_tools(config: Config) -> List[str]:
+    names = [
+        name for name in CONTAINER_TOOL_NAMES
+        if getattr(config.tools, name).enabled
+    ]
+    if not names:
+        raise ConfigError("worker 配置至少启用一个工具")
+    return names
 
 
-def _tool_names(ablation: Optional[AblationConfig]) -> List[str]:
-    return list(ablation.tools) if ablation is not None else list(CONTAINER_TOOL_NAMES)
-
-
-def build_agent(
-    sandbox: DockerSandbox,
-    max_steps: int = 50,
-    ablation: Optional[AblationConfig] = None,
-) -> InstrumentedCodeAgent:
-    llm = HelloAgentsLLM()
+def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCodeAgent:
+    """按一份固定配置构造单实例 worker 的 agent；不读本地 trace。"""
+    if config.trace.enabled:
+        raise ConfigError("worker 配置必须关闭 trace")
     registry = ToolRegistry()
-    policy = build_policy(SandboxMode.WORKSPACE_WRITE, CONTAINER_WORKDIR)
-    guard = ModeGuard(AgentMode.BUILD, project_root=CONTAINER_WORKDIR, policy=policy)
-    tools = ablation.tools if ablation is not None else CONTAINER_TOOL_NAMES
-    for tool in build_container_tools(sandbox, tools):
+    for tool in build_container_tools(sandbox, _enabled_container_tools(config)):
         registry.register_tool(tool)
-
-    common = dict(
-        trace_enabled=False,
-    )
-    if ablation is None:
-        config = Config(
-            **common,
-            context_truncation_enabled=True,
-            context_recall_enabled=True,
-        )
-        system_prompt = SYSTEM_PROMPT
-    else:
-        config = Config(
-            **common,
-            context_truncation_enabled=ablation.context.truncation,
-            context_summary_enabled=ablation.context.summary,
-            context_recall_enabled=ablation.context.recall,
-        )
-        system_prompt = build_system_prompt(
-            ablation.tools, recall_enabled=ablation.context.recall
-        )
-
+    security = build_security(config, CONTAINER_WORKDIR)
     return InstrumentedCodeAgent(
-        name="EvalCodingAgent",
-        llm=llm,
+        name="WorkerAgent",
+        llm=build_llm(config),
         tool_registry=registry,
-        mode_guard=guard,
-        system_prompt=system_prompt,
+        mode_guard=security.mode_guard,
+        system_prompt=config.agent.prompt,
         config=config,
-        max_steps=max_steps,
-        max_run_tokens=0,
+        max_steps=config.agent.max_steps,
+        max_run_tokens=config.agent.max_run_tokens,
     )
 
 
@@ -154,7 +116,6 @@ def test_exclude_paths(instance: Dict) -> List[str]:
 
     def _add(raw: str) -> None:
         p = (raw or "").strip()
-        # diff 头里的 a/、b/ 前缀去掉；/dev/null 是新增/删除文件的占位。
         if p.startswith(("a/", "b/")):
             p = p[2:]
         if p and p != "/dev/null":
@@ -177,35 +138,20 @@ def test_exclude_paths(instance: Dict) -> List[str]:
     return sorted(paths)
 
 
-def run_instance(
-    instance: Dict,
-    max_steps: int = 50,
-    pull_timeout: int = 7200,
-    keep_container: bool = False,
-    network: str = "none",
-    path_guard: bool = True,
-    ablation: Optional[AblationConfig] = None,
-) -> Dict[str, Any]:
-    """在实例容器内运行 Agent，返回补丁与诊断。"""
-    inst_id = instance["instance_id"]
-    image = image_for(instance)
-    effective_path_guard = (
-        ablation.security.path_guard if ablation is not None else path_guard
-    )
-    sandbox = DockerSandbox(
-        image=image,
-        instance_id=inst_id,
-        activation=eval_activation_prefix(instance),
-        network=network,
-        path_guard=effective_path_guard,
-    )
+def _worker_context_flags(config: Config) -> Dict[str, bool]:
+    return {
+        "truncation": config.context.truncation.enabled,
+        "summary": config.context.summary.enabled,
+        "recall": config.context.recall.enabled,
+    }
 
-    base: Dict[str, Any] = {
-        "instance_id": inst_id,
-        "image": image,
-        "model_name_or_path": DEFAULT_MODEL_NAME,
+
+def _worker_base_record(task: Dict[str, Any], config: Config) -> Dict[str, Any]:
+    return {
+        "instance_id": task.get("instance_id", ""),
+        "image": task.get("image", ""),
+        "model_name_or_path": config.llm.model,
         "status": "error",
-        "resolved": None,
         "model_patch": "",
         "patch_bytes": 0,
         "steps": 0,
@@ -220,16 +166,41 @@ def run_instance(
         "error": "",
         "context_usage": empty_context_usage(),
         "diagnostics": {
-            "path_guard": effective_path_guard,
+            "path_guard": config.security.path_guard.enabled,
             "cache_hit_available": False,
-            "context_flags": _context_flags(ablation),
-            "tools": _tool_names(ablation),
+            "context_flags": _worker_context_flags(config),
+            "tools": _enabled_container_tools(config),
             "path_guard_denials": 0,
         },
     }
 
+
+def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
+    """执行一条完整实例任务，返回单实例结果；不读写本地实验记录。"""
+    if config.trace.enabled:
+        raise ConfigError("worker 配置必须关闭 trace")
+    base = _worker_base_record(task, config)
+    problem = task.get("problem_statement")
+    if not problem:
+        base["error"] = "task 缺少 problem_statement"
+        return base
+    if not task.get("instance_id"):
+        base["error"] = "task 缺少 instance_id"
+        return base
+    if not task.get("image"):
+        base["error"] = "task 缺少 image"
+        return base
+
+    sandbox: Optional[DockerSandbox] = None
     try:
-        ensure = sandbox.ensure_image(pull_timeout=pull_timeout)
+        sandbox = DockerSandbox(
+            image=task["image"],
+            instance_id=task["instance_id"],
+            activation=eval_activation_prefix(task),
+            network=config.worker.container.network,
+            path_guard=config.security.path_guard.enabled,
+        )
+        ensure = sandbox.ensure_image(pull_timeout=config.worker.container.pull_timeout)
         if not ensure.ok:
             base["error"] = f"image unavailable: {(ensure.err or ensure.out).strip()[:500]}"
             return base
@@ -240,55 +211,58 @@ def run_instance(
             return base
 
         t0 = time.time()
-        try:
-            if ablation is None:
-                agent = build_agent(sandbox, max_steps=max_steps)
-            else:
-                agent = build_agent(sandbox, max_steps=max_steps, ablation=ablation)
-            final_text = agent.run(instance["problem_statement"])
-            patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(instance))
-            patch = patch_res.out if patch_res.ok else ""
-            if not patch_res.ok:
-                base["error"] = f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
+        agent = build_worker_agent(config, sandbox)
+        final_text = agent.run(problem)
+        patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
+        patch = patch_res.out if patch_res.ok else ""
+        if not patch_res.ok:
+            base["error"] = f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
 
-            meta = agent._session_metadata
-            diag = dict(agent.diagnostics)
-            diag["edited_files"] = sorted(diag["edited_files"])
-            diag["path_guard"] = effective_path_guard
-            diag["context_flags"] = _context_flags(ablation)
-            diag["tools"] = _tool_names(ablation)
-            diag["path_guard_denials"] = int(
+        meta = agent._session_metadata
+        diag = dict(agent.diagnostics)
+        diag["edited_files"] = sorted(diag["edited_files"])
+        diag["path_guard"] = config.security.path_guard.enabled
+        diag["context_flags"] = _worker_context_flags(config)
+        diag["tools"] = _enabled_container_tools(config)
+        diag["path_guard_denials"] = int(getattr(sandbox, "path_guard_denials", 0) or 0)
+        diag["cache_hit_available"] = bool(meta.get("cache_hit_available", False))
+        input_tokens = int(meta.get("input_tokens", 0) or 0)
+        output_tokens = int(meta.get("output_tokens", 0) or 0)
+        cached_tokens = int(meta.get("cached_tokens", 0) or 0)
+        base.update(
+            {
+                "status": "ok",
+                "model_patch": patch,
+                "patch_bytes": len(patch.encode("utf-8")),
+                "steps": meta.get("total_steps", 0),
+                "tokens": meta.get("total_tokens", 0),
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cached_tokens": cached_tokens,
+                "context_usage": meta.get("context_usage") or empty_context_usage(),
+                "llm_requests": int(meta.get("total_steps", 0) or 0),
+                "total_cost": round(estimate_cost(input_tokens, output_tokens, cached_tokens), 6),
+                "duration_seconds": round(time.time() - t0, 3),
+                "final_text": (final_text or "")[:2000],
+                "diagnostics": diag,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - 单任务失败返回记录
+        base["error"] = f"{type(exc).__name__}: {exc}"
+        if sandbox is not None:
+            base["diagnostics"]["path_guard_denials"] = int(
                 getattr(sandbox, "path_guard_denials", 0) or 0
             )
-            diag["cache_hit_available"] = bool(meta.get("cache_hit_available", False))
-            input_tokens = int(meta.get("input_tokens", 0) or 0)
-            output_tokens = int(meta.get("output_tokens", 0) or 0)
-            cached_tokens = int(meta.get("cached_tokens", 0) or 0)
-            base.update(
-                {
-                    "status": "ok",
-                    "model_patch": patch,
-                    "patch_bytes": len(patch.encode("utf-8")),
-                    "steps": meta.get("total_steps", 0),
-                    "tokens": meta.get("total_tokens", 0),
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "cached_tokens": cached_tokens,
-                    "context_usage": meta.get("context_usage") or empty_context_usage(),
-                    # 请求次数与 total_steps 同源：stream_run 每轮 step 一次模型调用。
-                    "llm_requests": int(meta.get("total_steps", 0) or 0),
-                    "total_cost": round(estimate_cost(input_tokens, output_tokens, cached_tokens), 6),
-                    "duration_seconds": round(time.time() - t0, 3),
-                    "final_text": (final_text or "")[:2000],
-                    "diagnostics": diag,
-                }
-            )
-        finally:
-            if not keep_container:
-                sandbox.stop()
-    except Exception as exc:  # noqa: BLE001 - 评测需吞掉单实例异常继续
-        base["error"] = f"{type(exc).__name__}: {exc}"
-        base["diagnostics"]["path_guard_denials"] = int(
-            getattr(sandbox, "path_guard_denials", 0) or 0
-        )
+    finally:
+        if sandbox is not None:
+            sandbox.stop()
     return base
+
+
+__all__ = [
+    "InstrumentedCodeAgent",
+    "build_worker_agent",
+    "estimate_cost",
+    "run_task",
+    "test_exclude_paths",
+]

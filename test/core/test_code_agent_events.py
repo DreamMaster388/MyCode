@@ -1,6 +1,6 @@
 """CodeAgent 工具与错误事件契约（Seam B）。"""
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
@@ -85,7 +85,7 @@ class _ExplodingLLM:
 
 def _config() -> Config:
     return Config(
-        trace_enabled=False,
+        trace={"enabled": False},
     )
 
 

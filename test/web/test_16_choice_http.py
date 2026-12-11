@@ -483,7 +483,7 @@ def test_web_ask_user_end_to_end_records_tool_result(
     root, monkeypatch, tool_name
 ):
     import agents.web.agent_factory as factory
-    from agents.core.config import Config as RealConfig
+    from agents.core.app_config import Config as RealConfig
     from agents.core.llm_response import (
         LLMStreamChunk,
         LLMStreamChunkType,
@@ -523,7 +523,7 @@ def test_web_ask_user_end_to_end_records_tool_result(
     monkeypatch.setattr(
         factory, "Config",
         lambda **kwargs: RealConfig(
-            trace_dir=str(root.parent / "traces"), **kwargs
+            trace={"enabled": True, "dir": str(root.parent / "traces")}
         ),
     )
     session = WebSession(root, BindConfig())

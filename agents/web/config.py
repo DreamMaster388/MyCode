@@ -1,13 +1,11 @@
-"""服务绑定配置：只监听回环地址，端口按命令行 > 环境变量 > 默认值解析。"""
+"""服务绑定配置：只监听回环地址，端口按命令行 > 配置文件 > 默认值解析。"""
 from __future__ import annotations
 
 import socket
-from typing import Mapping, Optional
+from typing import Optional
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-PORT_ENV_VAR = "MYCODE_WEB_PORT"
-
 _SSH_HINT = (
     "在浏览器所在的机器上执行:\n"
     "  ssh -N -L {port}:{host}:{port} <用户名>@<运行本服务的机器>\n"
@@ -23,12 +21,12 @@ class PortUnavailable(RuntimeError):
     """端口已被占用：直接退出，不自动顺延。"""
 
 
-def resolve_port(cli_port: Optional[str], env: Mapping[str, str]) -> int:
-    """解析监听端口：命令行参数优先，其次环境变量，最后默认 8000。
+def resolve_port(cli_port: Optional[str], configured_port: int = DEFAULT_PORT) -> int:
+    """解析监听端口：命令行参数优先，其次配置文件，最后默认 8000。
 
     非整数与超出 1-65535 的取值一律报错，避免悄悄换端口让人连错隧道。
     """
-    raw = cli_port if cli_port is not None and str(cli_port).strip() else env.get(PORT_ENV_VAR)
+    raw = cli_port if cli_port is not None and str(cli_port).strip() else configured_port
     if raw is None or not str(raw).strip():
         return DEFAULT_PORT
     try:

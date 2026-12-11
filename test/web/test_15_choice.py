@@ -201,7 +201,7 @@ class _CapturingLLM:
 
 def test_agent_sends_questions_object_array_schema():
     from agents.agent.code_agent import CodeAgent
-    from agents.core.config import Config
+    from agents.core.app_config import Config
     from agents.tools.registry import ToolRegistry
 
     llm = _CapturingLLM()
@@ -210,7 +210,7 @@ def test_agent_sends_questions_object_array_schema():
     agent = CodeAgent(
         name="schema-check",
         llm=llm,
-        config=Config(trace_enabled=False),
+        config=Config(trace={"enabled": False}),
         tool_registry=registry,
         max_steps=2,
     )
@@ -256,7 +256,7 @@ def test_tool_ignores_model_supplied_source():
 
 def test_web_factory_registers_ask_user(tmp_path, monkeypatch):
     import agents.web.agent_factory as factory
-    from agents.core.config import Config as RealConfig
+    from agents.core.app_config import Config as RealConfig
     from agents.web.session import BindConfig, WebSession
 
     class FakeLLM:
@@ -269,7 +269,7 @@ def test_web_factory_registers_ask_user(tmp_path, monkeypatch):
     monkeypatch.setattr(
         factory,
         "Config",
-        lambda **kwargs: RealConfig(trace_dir=str(tmp_path / "traces"), **kwargs),
+        lambda **kwargs: RealConfig(trace={"enabled": True, "dir": str(tmp_path / "traces")}),
     )
 
     root = tmp_path / "startup"

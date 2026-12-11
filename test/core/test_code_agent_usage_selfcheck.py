@@ -2,7 +2,7 @@
 import json
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
 
@@ -51,7 +51,7 @@ def _agent(max_steps=1):
         llm=FakeLLM(),
         tool_registry=ToolRegistry(),
         max_steps=max_steps,
-        config=Config(trace_enabled=False),
+        config=Config(trace={"enabled": False}),
     )
 
 

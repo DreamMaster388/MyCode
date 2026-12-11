@@ -145,12 +145,12 @@ Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；
 
 ### 3. 上下文管理体系
 
-编码任务往往持续几十轮，上下文管理直接决定 Agent 能否稳定工作。当前上下文体系由 history（原始记录与摘要）、builder（组装）和三个上下文治理模块（截断、摘要、历史召回）组成；截断与摘要由 builder 编排，历史召回以 `Recall` 工具形式提供，开关打开时注册给模型。
+编码任务往往持续几十轮，上下文管理直接决定 Agent 能否稳定工作。当前上下文体系由 history（原始记录与摘要）、builder（组装）和三个上下文治理模块（截断、摘要、历史召回）组成；截断与摘要在构造期按开关装配，历史召回以 `Recall` 工具形式提供，开关打开时才注册给模型。
 
 - **历史只追加**：消息按顺序追加并分配稳定 id，不原地修改，便于回放、序列化和缓存；
 - **Token 计量**：builder 以最近一次主循环成功请求的真实 `prompt_tokens` 与该次实际发送视图的最大消息 id 为锚点（`clear`/`load` 后清空），仅对锚点之后在实际视图（裁剪、摘要遮蔽后）中新增的消息及本次 `extra_messages` 按实际发送 payload JSON 做字符数（`ceil(字符数 / 4)`）和 UTF-8 字节数（`ceil(字节数 / 4)`）双估算，不引入 tokenizer；
-- **上下文治理模块**：截断、摘要、历史召回分别由三个开关控制，默认全关；前两者在 builder 中生效，召回在开关打开时注册 `Recall` 工具给模型。三开关全关时，直接发送历史并丢弃 summary 消息，不做溢出检查；
-- **摘要**：开启后按双阈值触发（`锚点 + 字符估算 > context_window × compression_threshold` 或 `锚点 + UTF-8 字节估算 > context_window`）；先在裁剪视图上按摘要的 `replace` 遮蔽消息并把摘要前插，再按可见 assistant 轮数 `A` 切分选区——`A < 2` 时跳过摘要并原样返回视图；`A ≥ 2` 时保留 `keep = min(context_summary_keep_rounds, A - 1)` 轮（默认 `context_summary_keep_rounds=10`），严格从倒数第 `keep` 条 assistant 开始划分保留区（不回退到 user），`A ≤ 配置值` 或保留区自身仍超阈值时按每次 build 逐轮让出最旧 1 轮，把边界之前的非空压缩区（有旧摘要时连同旧摘要）交给主 LLM 生成结构化摘要——无旧摘要走普通摘要，有旧摘要走增量摘要。摘要使用中文八个小节（当前任务 / 项目背景 / 已完成工作 / 当前实现状态 / 技术决策 / 问题与风险 / 待办事项 / 用户偏好与约束），关键点用 `[id=N]` 标注来源；输入按选区原样渲染，不额外裁剪；模型异常或返回空时降级为只保留 role/id 的占位摘要。`replace` 记录本次直接遮蔽的消息 id 完整列表。摘要调用的 usage 计入本次 run 的输入/输出/缓存/总 tokens 与 `max_run_tokens` 预算；`total_steps` 与评测请求次数不变。已知限制：`A = 1` 且仍超阈值时跳过摘要，可能超窗；裁剪/摘要缩小锚点范围内旧消息时，到下一次真实 usage 前会短暂高估；无锚点时 `system`/tool schema 未计入估算；字符阈值对中文仍偏低，依赖字节硬阈值兜底；增量降级会保留旧摘要并累积 role/id 行；输入超窗失败即降级；不校验输出格式与引用；
+- **上下文治理模块**：截断、摘要、历史召回分别由三个开关控制，默认全关；前两者只在开启时装配进 builder，召回只在开启时注册 `Recall` 工具给模型。三开关全关时，直接发送历史；已有 summary 消息按普通 user 消息发送，不做溢出检查；
+- **摘要**：开启后按双阈值触发（`锚点 + 字符估算 > context.window × context.compression_threshold` 或 `锚点 + UTF-8 字节估算 > context.window`）；先在裁剪视图上按摘要的 `replace` 遮蔽消息并把摘要前插，再按可见 assistant 轮数 `A` 切分选区——`A < 2` 时跳过摘要并原样返回视图；`A ≥ 2` 时保留 `keep = min(context.summary.keep_rounds, A - 1)` 轮（默认 `context.summary.keep_rounds=10`），严格从倒数第 `keep` 条 assistant 开始划分保留区（不回退到 user），`A ≤ context.summary.keep_rounds` 或保留区自身仍超阈值时按每次 build 逐轮让出最旧 1 轮，把边界之前的非空压缩区（有旧摘要时连同旧摘要）交给主 LLM 生成结构化摘要——无旧摘要走普通摘要，有旧摘要走增量摘要。摘要使用中文八个小节（当前任务 / 项目背景 / 已完成工作 / 当前实现状态 / 技术决策 / 问题与风险 / 待办事项 / 用户偏好与约束），关键点用 `[id=N]` 标注来源；输入按选区原样渲染，不额外裁剪；模型异常或返回空时降级为只保留 role/id 的占位摘要。`replace` 记录本次直接遮蔽的消息 id 完整列表。摘要调用的 usage 计入本次 run 的输入/输出/缓存/总 tokens 与 `max_run_tokens` 预算；`total_steps` 与评测请求次数不变。已知限制：`A = 1` 且仍超阈值时跳过摘要，可能超窗；裁剪/摘要缩小锚点范围内旧消息时，到下一次真实 usage 前会短暂高估；无锚点时 `system`/tool schema 未计入估算；字符阈值对中文仍偏低，依赖字节硬阈值兜底；增量降级会保留旧摘要并累积 role/id 行；输入超窗失败即降级；不校验输出格式与引用；
 - **工具输出**：工具结果全文进入历史、不落盘；发送前由 pruner 对所有超长工具输出统一保留头尾、中间替换为 marker，且只在结果更短时替换，history 原文不变；单条消息的裁剪形态只取决于自身内容与历史下标，会话增长时已发送前缀保持稳定，以提升缓存命中率；
 - **可观测性**：每轮模型输出、工具调用与结果，以及摘要调用（模式、降级、usage、耗时、内容）写入 trace，便于复盘失败路径和摘要成本。
 
@@ -160,14 +160,13 @@ Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；
 
 只看模型输出很难判断一个编码 Agent 是否真的完成了任务，因此项目在 SWE-bench 实例容器内运行 Agent，并用官方 harness 判分。
 
-`eval/run_predictions.py` 支持在 SWE-bench 实例容器内运行 Agent，并把工具操作通过容器执行：
+MyCode 作为无状态 worker 执行单实例任务：
 
-- 默认关闭容器网络，强制 pip / HuggingFace 离线；
-- 文件工具默认在容器内做路径校验（全盘可读，仅 `/testbed`、`/tmp`、`/dev/null` 可写）；做消融实验时可用 `--no-path-guard` 关闭；
-- Agent 循环在宿主机，文件读写与命令执行进入实例容器；
-- 产出官方格式的 `predictions.jsonl`，可交给 SWE-bench 官方 harness 判分；
-- 同时输出每实例的诊断信息，便于定位“没改对”还是“没跑起来”；
-- `eval/run_ablation.py` 按 YAML 单臂驱动上下文/工具/安全消融，自动完成生成、续跑与官方判分；本轮 2×2 结果即由四份配置生成。
+- 实验平台负责数据集、消融臂、任务队列、并发、判分与结果汇总；
+- worker 接收一条完整 SWE-bench 实例记录，按一份固定 YAML 构建 Agent，在容器内执行并返回单实例结果（补丁、状态、usage、诊断、上下文用量）；
+- 默认关闭容器网络，文件工具在容器内做路径校验；`security.path_guard` 可显式关闭；
+- `configs/arms/` 提供 `full`、`naive`、`bash-only`、`guard-off` 四份完整 YAML 样例，提示词全文写在配置里；
+- Agent 循环当前在宿主机，文件读写与命令执行进入实例容器；agent 在容器内运行与内核沙箱实验后续接入。
 
 ---
 
@@ -182,6 +181,7 @@ pip install -r requirements.txt
 # 2. 配置模型
 cp .env.example .env
 # 编辑 .env，至少填入 LLM_API_KEY
+# 模型、地址、工具、上下文与安全开关在 config.yaml；首次启动会自动生成默认文件
 
 # 3. 启动
 python main.py
@@ -227,7 +227,8 @@ MyCode/
 │   ├── core/               # LLM 客户端、流式事件、配置、审批
 │   ├── observability/      # trace 记录
 │   └── skill/              # 技能加载
-├── eval/                   # SWE-bench 容器评测与消融
+├── configs/arms/           # 四个评测臂的完整 worker YAML
+├── eval/                   # worker 单实例容器执行、容器工具与路径守卫
 ├── test/                   # pytest 单元与集成测试
 └── requirements.txt
 ```
@@ -248,7 +249,7 @@ python -m pytest test/
 - Landlock 启动器、读写围栏、后端选择；
 - Bash 在围栏内的执行与拒绝识别；
 - Web 模式/权限契约、历史管理与补丁提取；
-- 容器路径守卫、用量汇总与消融配置；
+- 统一配置加载、上下文/安全构造期装配、worker 单实例结果与容器路径守卫；
 - 技能命令的命中、注入、热更新与坏技能容错。
 
 沙箱相关集成用例需要 Linux Landlock 支持。
@@ -261,12 +262,9 @@ python -m pytest test/
 
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
-| `LLM_MODEL_ID` | 是 | 模型 ID，如 `deepseek-chat` |
-| `LLM_API_KEY` | 是 | 模型 API Key |
-| `LLM_BASE_URL` | 是 | 兼容 OpenAI 格式的服务地址 |
-| `LLM_TIMEOUT` | 否 | 请求超时（秒），默认 60 |
+| `LLM_API_KEY` | 是 | 模型 API Key；敏感项只从环境变量读取 |
 
-兼容 DeepSeek、Qwen、Kimi、智谱、Ollama 等 OpenAI 格式接口。
+模型 ID、服务地址、采样参数与超时在 `config.yaml` 的 `llm` 段配置。兼容 DeepSeek、Qwen、Kimi、智谱、Ollama 等 OpenAI 格式接口。
 
 ---
 
@@ -296,7 +294,7 @@ python -m pytest test/
 | `agents/sandbox/` | Landlock / bwrap 后端、Landlock 启动器、后端选择与通用 `argv` 包装 |
 | `agents/cli/` | 输入框命令识别与未知命令提示 |
 | `agents/tools/builtin/` 新增 | `bash_tool.py`、`grep_tool.py`、`glob_tool.py`、`fs_access.py` |
-| `eval/` | SWE-bench 容器评测、消融、Docker 实例沙箱、容器版工具、预测生成、补丁提取与判定 |
+| `eval/` | worker 单实例容器执行、Docker 实例沙箱、容器版工具、路径守卫、补丁提取 |
 | `test/` | 模式、策略、审批、工具、沙箱、Web 契约、上下文与评测相关测试 |
 | 文档 | `README.md` |
 
@@ -305,7 +303,9 @@ python -m pytest test/
 | 文件 | 改动内容 |
 | --- | --- |
 | `agents/core/agent.py` | 接入 `ModeGuard`；接入 `HistoryManager` 与 `ContextBuilder`；移除工具输出截断组件与技能工具自动注册 |
-| `agents/core/config.py` | 三个上下文治理模块开关、窗口/阈值、裁剪参数与摘要保留轮数配置；删除旧摘要/截断配置与技能开关 |
+| `agents/core/app_config.py` | 统一配置模型与 YAML 加载：八段配置、默认值、fail-fast、敏感项只走环境变量 |
+| `agents/core/security.py` | 路径校验与内核沙箱两层安全的构造期装配 |
+| `agents/core/llm_factory.py` | 按配置构造 LLM 客户端，密钥仍从环境变量读取 |
 | `agents/core/message.py` | 增加历史 id、`tool_call_id`、`tool_calls`、摘要 `replace` 完整 id 列表，以及 LLM 字典互转 |
 | `agents/context/history.py` | 重构为只追加历史存储；token 计量迁到 builder，摘要/上下文组装迁出 |
 | `agents/context/builder.py` | 重写为 `ContextBuilder`：上下文组装、token 计量、截断与摘要编排；召回改由 `Recall` 工具承担 |

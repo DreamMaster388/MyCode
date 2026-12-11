@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.config import Config
+from agents.core.app_config import Config
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
 
@@ -60,7 +60,7 @@ class _FakeLLM:
 
 def _config():
     return Config(
-        trace_enabled=False,
+        trace={"enabled": False},
     )
 
 

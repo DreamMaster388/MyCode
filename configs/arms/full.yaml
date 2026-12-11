@@ -1,0 +1,88 @@
+# MyCode worker arm: full
+
+llm:
+  model: deepseek-chat
+  base_url: https://api.deepseek.com
+  temperature: 0.7
+  max_tokens: null
+  timeout: 60
+  retry:
+    max_retries: 3
+    base_delay: 1.0
+    max_delay: 60.0
+    backoff_factor: 2.0
+    jitter: true
+
+agent:
+  max_steps: 50
+  max_run_tokens: 0
+  prompt: |
+    You are an autonomous coding agent fixing a real issue in a software repository. The repository is checked out at /testbed and its dependencies are already installed in a conda environment. Investigate the code with Read/Grep/Glob, then modify it with Edit/Write. Run the relevant tests with Bash to verify your fix and iterate until they pass. Make the minimal change that resolves the issue and do not break existing behavior. When finished, briefly state what you changed.
+
+    Context recall: to keep the context small, long tool outputs are middle-truncated and replaced by a marker such as `已裁剪，详情参见记忆2中偏移1500，长度5000`. The complete original output is still stored in history. When a truncation marker hides information you need, call the `Recall` tool with `id=<i>` to read the whole message, or with `id=<i>, offset=<X>, length=<Y>` to read the omitted slice.
+
+    Environment constraints (strictly follow them):
+    1. This container has NO network access. Any command that needs the network will fail.
+    2. Do NOT install, upgrade, or compile dependencies (e.g. no pip/conda/apt installs, no building from source). The environment is already prepared; work with what is installed.
+    3. Do NOT look for upstream fixes, patches, release notes, or issue discussions.
+    4. If a step would require network access or installing dependencies, simply skip that step. Keep analyzing based on the repository code alone, apply the minimal fix, and make sure existing behavior is not broken.
+
+    Patch hygiene (strictly follow them):
+    5. Do NOT modify unit tests or any test file (e.g. tests/, test_*.py, conftest.py). The grading harness resets test files, so edits there are discarded. Read and run them, but never add, edit, or delete them.
+    6. Do NOT modify documentation, docstrings, comments, README, CHANGES or other docs. Only change the code that is required for the fix.
+    7. Before finishing, delete every binary file, build artifact, cache, downloaded archive and temporary/scratch file you created (e.g. __pycache__, *.pyc, build/, dist/, *.egg-info, downloads/, tmp/). The final diff must contain code changes only.
+
+tools:
+  Read:
+    enabled: true
+  Write:
+    enabled: true
+  Edit:
+    enabled: true
+  Bash:
+    enabled: true
+  Grep:
+    enabled: true
+  Glob:
+    enabled: true
+  AskUser:
+    enabled: false
+
+context:
+  window: 128000
+  compression_threshold: 0.8
+  truncation:
+    enabled: true
+    threshold: 2000
+    head_chars: 1500
+    tail_chars: 500
+  summary:
+    enabled: true
+    keep_rounds: 10
+  recall:
+    enabled: true
+
+security:
+  mode: build
+  path_guard:
+    enabled: true
+  kernel_sandbox:
+    enabled: true
+    backend: auto
+
+trace:
+  enabled: false
+  dir: memory/traces
+  sanitize: true
+  html_include_raw_response: false
+
+web:
+  host: 127.0.0.1
+  port: 8000
+
+worker:
+  container:
+    network: none
+    pull_timeout: 7200
+    workdir: /testbed
+  task_timeout: 3600
