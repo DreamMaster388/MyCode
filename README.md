@@ -168,13 +168,29 @@ Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；
 
 只看模型输出很难判断一个编码 Agent 是否真的完成了任务，因此项目在 SWE-bench 实例容器内运行 Agent，并用官方 harness 判分。
 
-MyCode 作为无状态 worker 执行单实例任务：
+MyCode 作为无状态 worker 从 AgentLab 拉取单实例任务：
 
-- 实验平台负责数据集、消融臂、任务队列、并发、判分与结果汇总；
-- worker 接收一条完整 SWE-bench 实例记录，按一份固定 YAML 构建 Agent，在容器内执行并返回单实例结果（补丁、状态、usage、诊断、上下文用量）；
-- 默认关闭容器网络；worker 不接入应用层安全模块，容器隔离是唯一安全边界；
-- `configs/arms/` 提供 `full`、`naive`、`bash-only` 三份完整 YAML 样例，提示词全文写在配置里；
+- AgentLab 负责数据集、agent 配置库、任务队列、判分调度与结果汇总；
+- worker 启动时加载本地 worker 配置（平台连接、执行器、容器、超时）与一份 agent 配置；claim 上报执行器能力，执行期间心跳续租，成功或失败都 complete；
+- `swebench_generate` 薄适配现有单实例生成入口，在容器内生成补丁；`swebench_judge` 用任务载荷在本地组装单实例数据集，调官方 harness 离线判分；
+- 默认关闭容器网络；worker 不接入应用层安全模块，容器隔离是唯一安全边界；进程内串行；
+- `configs/worker.yaml` 是 worker 配置样例，`configs/arms/` 提供 `full`、`naive`、`bash-only` 三份 agent 配置样例；
 - Agent 循环当前在宿主机，文件读写与命令执行进入实例容器；agent 在容器内运行与内核沙箱实验后续接入。
+
+mock AgentLab 与验收：
+
+```bash
+# 启动 worker（连 AgentLab 或 mock）
+python -m worker.main --config configs/worker.yaml --agent-config configs/arms/full.yaml
+
+# 启动 mock 平台（可带种子任务）
+python -m worker.mock_agent_lab --seed task.json
+
+# 一条真实 SWE-bench Lite 实例的生成→判分完整验收
+python -m worker.mock_agent_lab.acceptance
+```
+
+验收会读取 `.env` 的 `LLM_MODEL_ID`、`LLM_BASE_URL` 覆盖 agent 配置的 `llm` 段，API key 仍由 `LLM_API_KEY` 提供；生成的 worker/agent 配置与产物落在 `memory/worker/acceptance-<时间>/`。直接启动 worker 时，模型与地址来自 agent 配置；本地 provider 与样例不一致时，需同步修改 agent 配置的 `llm` 段。
 
 ---
 
@@ -235,8 +251,10 @@ MyCode/
 │   ├── core/               # LLM 客户端、流式事件、配置
 │   ├── observability/      # trace 记录
 │   └── skill/              # 技能加载
-├── configs/arms/           # 三个评测臂的完整 worker YAML
-├── eval/                   # worker 单实例容器执行、容器工具与补丁提取
+├── configs/arms/           # 三个评测臂的 agent 配置 YAML
+├── configs/worker.yaml     # worker 本地配置样例
+├── eval/                   # 单实例容器执行、容器工具与补丁提取
+├── worker/                 # 无状态 worker、执行器与 mock AgentLab
 ├── test/                   # pytest 单元与集成测试
 └── requirements.txt
 ```
@@ -256,6 +274,7 @@ python -m pytest test/
 - Landlock 启动器、读写围栏、后端选择与 fail-closed；
 - Web 模式契约、历史管理与补丁提取；
 - 统一配置加载、上下文装配、worker 单实例结果；
+- worker 配置分层、队列协议、心跳、执行器注册与判分结果；
 - 技能命令的命中、注入、热更新与坏技能容错。
 
 沙箱相关集成用例需要 Linux Landlock 支持。
@@ -298,7 +317,8 @@ python -m pytest test/
 | `agents/sandbox/` | Landlock / bwrap 后端、Landlock 启动器、后端选择与通用 `argv` 包装 |
 | `agents/cli/` | 输入框命令识别与未知命令提示 |
 | `agents/tools/builtin/` 新增 | `bash_tool.py`、`grep_tool.py`、`glob_tool.py`、`fs_paths.py` |
-| `eval/` | worker 单实例容器执行、Docker 实例沙箱、容器版工具、补丁提取 |
+| `eval/` | 单实例容器执行、Docker 实例沙箱、容器版工具、补丁提取 |
+| `worker/` | 无状态 worker 主循环、HTTP 客户端、执行器、mock AgentLab 与验收脚本 |
 | `test/` | 安全判定、工具、沙箱、Web 契约、上下文与评测相关测试 |
 | 文档 | `README.md` |
 
