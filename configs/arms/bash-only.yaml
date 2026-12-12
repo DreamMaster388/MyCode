@@ -72,9 +72,3 @@ web:
   host: 127.0.0.1
   port: 8000
 
-worker:
-  container:
-    network: none
-    pull_timeout: 7200
-    workdir: /testbed
-  task_timeout: 3600

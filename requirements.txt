@@ -2,6 +2,7 @@
 pydantic>=2.13
 openai>=2.36
 python-dotenv>=1.2
+requests>=2.31
 PyYAML>=6.0
 
 # ── Web 界面（浏览器为唯一交互入口）──
