@@ -4,7 +4,6 @@ Seam 只取工具公开调用边界（run）。
 """
 import pytest
 
-from agents.fs import SandboxMode, build_policy
 from agents.tools.builtin import ReadTool
 from agents.tools.response import ToolStatus
 
@@ -18,12 +17,8 @@ def sandbox(tmp_path):
     return ws
 
 
-def _policy(ws):
-    return build_policy(SandboxMode.WORKSPACE_WRITE, str(ws))
-
-
 def _read(ws, path, **params):
-    return ReadTool(project_root=str(ws), policy=_policy(ws)).run(
+    return ReadTool(project_root=str(ws)).run(
         {"path": path, **params}
     )
 

@@ -26,12 +26,6 @@ class Tool(ABC):
     - 支持结构化的状态、数据和错误信息
     """
 
-    # ── 能力元数据(供文件类工具做路径授权) ──
-    # 路径访问类别: "read" 或 "write"; 文件类工具据此选择读/写授权。
-    access_kind: str = "read"
-    # 哪些参数是文件/目录路径; 文件类工具据此对每个路径参数做授权。
-    path_params: tuple[str, ...] = ()
-
     def __init__(self, name: str, description: str) -> None:
         """初始化工具
 

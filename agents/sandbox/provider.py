@@ -1,4 +1,4 @@
-"""后端选择: 把任意 argv 按当前策略包装成受限执行。
+"""后端选择: 把任意 argv 按给定读写根包装成受限执行。
 
 `auto` 优先 **landlock -> bwrap**:
 - Landlock 同时提供读写围栏(读根/写根), 是唯一能限制读的后端;
@@ -12,8 +12,12 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from ..fs import SandboxMode, SandboxPolicy
-from .base import ConfinedCommand, SandboxBackend, SandboxUnavailableError
+from .base import (
+    ConfinedCommand,
+    SandboxBackend,
+    SandboxRoots,
+    SandboxUnavailableError,
+)
 from .bwrap import BwrapBackend
 from .landlock import LandlockBackend
 
@@ -22,10 +26,9 @@ _BACKENDS = {"landlock": LandlockBackend, "bwrap": BwrapBackend}
 
 
 class SandboxProvider:
-    """按策略把任意 argv 包装成受限命令。"""
+    """按给定读写根把任意 argv 包装成受限命令。"""
 
-    def __init__(self, policy: SandboxPolicy, backend: str = "auto") -> None:
-        self.policy = policy
+    def __init__(self, backend: str = "auto") -> None:
         self.backend = backend
         self._resolved: Optional[SandboxBackend] = None
         self._resolved_done = False
@@ -44,28 +47,14 @@ class SandboxProvider:
                 break
         return self._resolved
 
-    def wrap(self, argv: Sequence[str],
-             policy: Optional[SandboxPolicy] = None) -> ConfinedCommand:
-        """把任意 argv 包装成受限命令。
-
-        policy 省略时使用构造时的策略; danger-full-access 原样执行(不包装);
-        无可用后端时 fail-closed 抛 SandboxUnavailableError。
-
-        注意: 自动选择落在 bwrap 时只保证写围栏, 读围栏不可用。
-        """
-        policy = policy or self.policy
+    def wrap(self, argv: Sequence[str], roots: SandboxRoots) -> ConfinedCommand:
+        """把任意 argv 包装成受限命令；无可用后端时 fail-closed。"""
         raw = tuple(str(arg) for arg in argv)
         if not raw:
             raise ValueError("wrap() 需要非空 argv")
-        if policy.mode == SandboxMode.DANGER_FULL_ACCESS:
-            return ConfinedCommand(
-                argv=raw,
-                backend="none",
-                denial_signatures=(),
-            )
         selected = self._select()
         if selected is None:
             raise SandboxUnavailableError(
                 "没有可用的沙箱后端(需要 landlock 或 bwrap); 已按 fail-closed 拒绝执行。"
             )
-        return selected.confine(raw, policy)
+        return selected.confine(raw, roots)

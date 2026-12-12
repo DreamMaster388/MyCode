@@ -49,11 +49,6 @@ class ModeIn(BaseModel):
     mode: str
 
 
-class PermissionIn(BaseModel):
-    kind: str
-    path: str
-
-
 class ChoiceIn(BaseModel):
     id: str
     action: str
@@ -76,12 +71,6 @@ def create_app(session: WebSession) -> FastAPI:
     @app.post("/api/mode")
     def set_mode(payload: ModeIn) -> dict:
         return _translate(lambda: session.set_mode(payload.mode))
-
-    @app.post("/api/permissions")
-    def add_permission(payload: PermissionIn) -> dict:
-        return _translate(
-            lambda: session.add_permission(payload.kind, payload.path)
-        )
 
     @app.delete("/api/permissions")
     def remove_permission(kind: str, path: str) -> dict:

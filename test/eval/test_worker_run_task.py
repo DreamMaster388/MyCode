@@ -46,7 +46,6 @@ def _config(**overrides) -> Config:
     values = {
         "trace": {"enabled": False},
         "llm": {"model": "worker-model"},
-        "security": {"path_guard": {"enabled": False}},
         "worker": {
             "container": {
                 "network": "none",
@@ -108,7 +107,8 @@ def test_run_task_returns_single_instance_result(monkeypatch):
     assert record["tokens"] == 12
     assert record["context_usage"]["categories"]["system"] == 1
     assert record["diagnostics"]["edited_files"] == ["a.py"]
-    assert captured["sandbox"].kwargs["path_guard"] is False
+    assert "path_guard" not in record["diagnostics"]
+    assert "path_guard_denials" not in record["diagnostics"]
     assert captured["sandbox"].kwargs["network"] == "none"
     assert fake_agent.prompts == ["fix it"]
 

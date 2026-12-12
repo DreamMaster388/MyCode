@@ -1,6 +1,7 @@
 """Web agent 从统一配置读取工具、提示词与运行上限。"""
 import agents.web.agent_factory as factory
 from agents.core.app_config import Config
+from agents.web.context import AgentContext
 from agents.tools.base import Tool
 from agents.tools.response import ToolResponse
 
@@ -51,8 +52,7 @@ class _AskTool(Tool):
 
 
 def test_ask_user_registered_only_when_enabled(tmp_path, monkeypatch):
-    class Handler:
-        ask_tool = _AskTool()
+    ask_tool = _AskTool()
 
     monkeypatch.setattr(factory, "HelloAgentsLLM", lambda *args, **kwargs: object())
     workspace = tmp_path / "workspace"
@@ -60,7 +60,7 @@ def test_ask_user_registered_only_when_enabled(tmp_path, monkeypatch):
 
     disabled = factory.build_agent(
         workspace,
-        approval_handler=Handler(),
+        context=AgentContext(ask_tool=ask_tool),
         config=Config(
             trace={"enabled": False},
             tools={"AskUser": {"enabled": False}},
@@ -68,7 +68,7 @@ def test_ask_user_registered_only_when_enabled(tmp_path, monkeypatch):
     )
     enabled = factory.build_agent(
         workspace,
-        approval_handler=Handler(),
+        context=AgentContext(ask_tool=ask_tool),
         config=Config(
             trace={"enabled": False},
             tools={"AskUser": {"enabled": True}},

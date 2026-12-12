@@ -6,7 +6,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agents.core.mode import ModeGuard
 from agents.core.streaming import StreamEvent, StreamEventType
 from agents.web.app import create_app
 from agents.web.ask_user_tool import CANCEL_TEXT
@@ -23,10 +22,6 @@ class ScriptedAskAgent:
         self.args = dict(args)
         self.times = times
         self.results = []
-
-    @property
-    def mode_guard(self):
-        return ModeGuard()
 
     def finalize_trace(self):
         pass
@@ -54,8 +49,8 @@ class ScriptedAskAgent:
 def make_session(root, args, times=1):
     return WebSession(
         root, BindConfig(),
-        agent_builder=lambda ws, handler: ScriptedAskAgent(
-            handler.ask_tool, args, times
+        agent_builder=lambda ws, context: ScriptedAskAgent(
+            context.ask_tool, args, times
         ),
     )
 

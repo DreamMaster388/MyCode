@@ -43,17 +43,17 @@ tools:
   Glob: {enabled: true}
   AskUser: {enabled: true}
 
+security:
+  mode: build
+  path_guard: {enabled: true}
+  kernel_sandbox: {enabled: true, backend: auto}
+
 context:
   window: 128000
   compression_threshold: 0.8
   truncation: {enabled: false, threshold: 2000, head_chars: 1500, tail_chars: 500}
   summary: {enabled: false, keep_rounds: 10}
   recall: {enabled: false}
-
-security:
-  mode: build
-  path_guard: {enabled: true}
-  kernel_sandbox: {enabled: true, backend: auto}
 
 trace:
   enabled: true
@@ -140,14 +140,6 @@ class RecallSettings(_ConfigModel):
     enabled: bool = False
 
 
-class ContextSettings(_ConfigModel):
-    window: int = Field(128000, gt=0)
-    compression_threshold: float = Field(0.8, gt=0.0, le=1.0)
-    truncation: TruncationSettings = Field(default_factory=TruncationSettings)
-    summary: SummarySettings = Field(default_factory=SummarySettings)
-    recall: RecallSettings = Field(default_factory=RecallSettings)
-
-
 class PathGuardSettings(_ConfigModel):
     enabled: bool = True
 
@@ -163,6 +155,14 @@ class SecuritySettings(_ConfigModel):
     kernel_sandbox: KernelSandboxSettings = Field(
         default_factory=KernelSandboxSettings
     )
+
+
+class ContextSettings(_ConfigModel):
+    window: int = Field(128000, gt=0)
+    compression_threshold: float = Field(0.8, gt=0.0, le=1.0)
+    truncation: TruncationSettings = Field(default_factory=TruncationSettings)
+    summary: SummarySettings = Field(default_factory=SummarySettings)
+    recall: RecallSettings = Field(default_factory=RecallSettings)
 
 
 class TraceSettings(_ConfigModel):

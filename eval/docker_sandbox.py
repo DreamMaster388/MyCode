@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from .build_patch import PATCH_MAX_BYTES, PATCH_MAX_FILE_BYTES, module_source
-from .container_path_guard import DENY_EXIT, module_source as guard_source
 
 CONTAINER_WORKDIR = "/testbed"
 DEFAULT_PY = "/opt/miniconda3/bin/python"
@@ -141,7 +140,6 @@ class DockerSandbox:
         name: Optional[str] = None,
         workdir: str = CONTAINER_WORKDIR,
         env: Optional[dict] = None,
-        path_guard: bool = True,
     ) -> None:
         self.image = image
         self.instance_id = instance_id
@@ -149,12 +147,10 @@ class DockerSandbox:
         self.python_bin = python_bin
         self.network = network
         self.workdir = workdir
-        self.path_guard = path_guard
         self.env = {**CONTAINER_ENV, **(env or {})}
         safe = instance_id.replace("/", "_")
         self.name = name or f"agent-eval-{safe}-{uuid.uuid4().hex[:8]}"
         self._started = False
-        self.path_guard_denials = 0
 
     # ---------------- 底层 ----------------
     def _run(self, args: Sequence[str], input: Optional[str] = None, timeout: Optional[int] = None) -> ExecResult:
@@ -243,62 +239,33 @@ class DockerSandbox:
         return self.exec(["bash", "-lc", full], timeout=timeout)
 
     # ---------------- 文件操作 ----------------
-    def _guarded_script(self, body: str, checks: Sequence[str]) -> str:
-        """开启守卫时把守卫源码与检查调用拼到 I/O 脚本之前。
-
-        关闭时原样返回 body, 不注入守卫、不产生额外容器调用。
-        """
-        if not self.path_guard:
-            return body
-        calls = "\n".join(checks)
-        return f"{guard_source()}\n{calls}\n{body}"
-
-    def _note_guard_result(self, res: ExecResult) -> ExecResult:
-        """按被路径守卫拒绝的工具调用计数（一次工具调用只计一次）。"""
-        if self.path_guard and res.rc == DENY_EXIT:
-            self.path_guard_denials += 1
-        return res
-
     def read_text(self, path: str, offset: int = 0, limit: int = 2000, timeout: int = 120) -> ExecResult:
-        script = self._guarded_script(
-            _READ_SCRIPT,
-            [f'enforce(sys.argv[1], "read", {self.workdir!r})'],
-        )
-        return self._note_guard_result(
-            self.exec([self.python_bin, "-c", script, path, str(offset), str(limit)], timeout=timeout)
+        return self.exec(
+            [self.python_bin, "-c", _READ_SCRIPT, path, str(offset), str(limit)],
+            timeout=timeout,
         )
 
     def write_text(self, path: str, content: str, timeout: int = 120) -> ExecResult:
-        script = self._guarded_script(
-            _WRITE_SCRIPT,
-            [f'enforce(sys.argv[1], "write", {self.workdir!r})'],
-        )
-        return self._note_guard_result(
-            self.exec([self.python_bin, "-c", script, path], input=content, timeout=timeout)
+        return self.exec(
+            [self.python_bin, "-c", _WRITE_SCRIPT, path],
+            input=content,
+            timeout=timeout,
         )
 
     def edit_text(self, path: str, old: str, new: str, timeout: int = 120) -> ExecResult:
         import json
 
-        script = self._guarded_script(
-            _EDIT_SCRIPT,
-            [f'enforce(sys.argv[1], "write", {self.workdir!r})'],
-        )
         payload = json.dumps({"old": old, "new": new})
-        return self._note_guard_result(
-            self.exec([self.python_bin, "-c", script, path], input=payload, timeout=timeout)
+        return self.exec(
+            [self.python_bin, "-c", _EDIT_SCRIPT, path],
+            input=payload,
+            timeout=timeout,
         )
 
     def glob_files(self, pattern: str, path: str = ".", timeout: int = 120) -> ExecResult:
-        script = self._guarded_script(
-            _GLOB_SCRIPT,
-            [
-                f'enforce(sys.argv[2], "read", {self.workdir!r})',
-                f'enforce(os.path.join(sys.argv[2], sys.argv[1]), "read", {self.workdir!r})',
-            ],
-        )
-        return self._note_guard_result(
-            self.exec([self.python_bin, "-c", script, pattern, path], timeout=timeout)
+        return self.exec(
+            [self.python_bin, "-c", _GLOB_SCRIPT, pattern, path],
+            timeout=timeout,
         )
 
     def grep(self, pattern: str, path: str = ".", glob_pat: Optional[str] = None, timeout: int = 180) -> ExecResult:
@@ -310,12 +277,7 @@ class DockerSandbox:
         rg.append(t)
         grep = ["grep", "-r", "-n", "-H", "--", p, t]
         cmd = f"(command -v rg >/dev/null 2>&1 && {' '.join(rg)}) || {' '.join(grep)}"
-        if self.path_guard:
-            guard_args = ["read", self.workdir, path or "."]
-            guard_code = f"{guard_source()}\nraise SystemExit(main({guard_args!r}))\n"
-            guard_cmd = f"{shlex.quote(self.python_bin)} -c {shlex.quote(guard_code)}"
-            cmd = f"{guard_cmd} && ({cmd})"
-        return self._note_guard_result(self.bash(cmd, timeout=timeout))
+        return self.bash(cmd, timeout=timeout)
 
     # ---------------- 补丁提取 ----------------
     def model_patch(

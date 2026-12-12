@@ -1,6 +1,5 @@
 """03 对话与事件增量：HTTP + SSE 契约 seam。"""
 import contextlib
-import io
 import json
 import threading
 import time
@@ -25,12 +24,6 @@ class ScriptedAgent:
 
     def finalize_trace(self):
         self.finalize_calls += 1
-
-    @property
-    def mode_guard(self):
-        from agents.core.mode import ModeGuard
-
-        return ModeGuard()
 
     def stream_run(self, text):
         yield StreamEvent.create(StreamEventType.THINKING, "CodingAgent",
@@ -276,12 +269,6 @@ def test_empty_message_is_rejected(workspace_root):
 class ExplodingAgent:
     def finalize_trace(self):
         pass
-
-    @property
-    def mode_guard(self):
-        from agents.core.mode import ModeGuard
-
-        return ModeGuard()
 
     def stream_run(self, text):
         raise RuntimeError("boom")

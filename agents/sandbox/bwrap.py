@@ -16,14 +16,9 @@ import shutil
 import subprocess
 from typing import Optional, Sequence
 
-from ..fs import SandboxMode, SandboxPolicy
-from .base import ConfinedCommand, SandboxUnavailableError, write_roots
+from .base import ConfinedCommand, SandboxRoots, SandboxUnavailableError, write_roots_for
 
 _available_cache: Optional[bool] = None
-
-
-def _mode_value(mode) -> str:
-    return getattr(mode, "value", mode)
 
 
 class BwrapBackend:
@@ -52,13 +47,13 @@ class BwrapBackend:
             return False
         return result.returncode == 0
 
-    def confine(self, argv: Sequence[str], policy: SandboxPolicy) -> ConfinedCommand:
+    def confine(self, argv: Sequence[str], roots: SandboxRoots) -> ConfinedCommand:
         if not self.available():
             raise SandboxUnavailableError(
                 "bwrap 不可用(缺少 bwrap 或 user namespace 被禁用), 已按 fail-closed 拒绝执行。"
             )
-        # --ro-bind / / 始终提供全盘只读; trusted 的 read_all 无需额外处理,
-        # 写范围仍由下面的 write_roots bind 决定。
+        # --ro-bind / / 始终提供全盘只读; 读围栏由 Landlock 负责。
+        # 写范围只由下面的 write_roots_for bind 决定; 没有写根即只读。
         wrapped = [
             "bwrap",
             "--ro-bind", "/", "/",
@@ -67,9 +62,10 @@ class BwrapBackend:
             "--unshare-pid",
             "--die-with-parent",
         ]
-        if policy.mode == SandboxMode.WORKSPACE_WRITE:
+        writes = write_roots_for(roots)
+        if writes:
             wrapped += ["--tmpfs", "/tmp"]
-            for root in write_roots(policy):
+            for root in writes:
                 if root == "/tmp":
                     continue
                 wrapped += ["--bind", root, root]

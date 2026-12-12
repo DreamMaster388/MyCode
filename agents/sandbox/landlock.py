@@ -13,22 +13,18 @@ import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ..fs import SandboxPolicy
 from .base import (
     ConfinedCommand,
+    SandboxRoots,
     SandboxUnavailableError,
-    read_roots,
-    write_roots,
+    read_roots_for,
+    write_roots_for,
 )
 
 _LAUNCHER = Path(__file__).resolve().parent / "landlock_exec.py"
 
 # 后端可用性探测有副作用(起子进程), 缓存结果避免每次命令都探测。
 _available_cache: Optional[bool] = None
-
-
-def _mode_value(mode) -> str:
-    return getattr(mode, "value", mode)
 
 
 class LandlockBackend:
@@ -61,7 +57,7 @@ class LandlockBackend:
             return False
         return result.returncode == 0
 
-    def confine(self, argv: Sequence[str], policy: SandboxPolicy) -> ConfinedCommand:
+    def confine(self, argv: Sequence[str], roots: SandboxRoots) -> ConfinedCommand:
         if not self.available():
             raise SandboxUnavailableError(
                 "Landlock 不可用(内核/启动器探测失败), 已按 fail-closed 拒绝执行。"
@@ -70,11 +66,11 @@ class LandlockBackend:
             sys.executable,
             str(self._launcher),
             "--mode",
-            _mode_value(policy.mode),
+            "workspace-write",
         ]
-        for root in read_roots(policy):
+        for root in read_roots_for(roots):
             wrapped += ["--read-root", root]
-        for root in write_roots(policy):
+        for root in write_roots_for(roots):
             wrapped += ["--write-root", root]
         wrapped += ["--", *[str(arg) for arg in argv]]
         return ConfinedCommand(

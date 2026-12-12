@@ -4,7 +4,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from agents.core.mode import AgentMode, ModeGuard
 from agents.web.app import create_app
 from agents.web.session import BindConfig, WebSession
 
@@ -13,12 +12,8 @@ class CapturingAgent:
     """记录本轮 stream_run 文本的替身 agent。"""
 
     def __init__(self, workspace):
-        self.guard = ModeGuard(project_root=str(workspace))
+        self.workspace = workspace
         self.runs = []
-
-    @property
-    def mode_guard(self):
-        return self.guard
 
     def finalize_trace(self):
         pass
@@ -32,7 +27,7 @@ class AgentBuilder:
     def __init__(self):
         self.built = []
 
-    def __call__(self, workspace, approval_handler):
+    def __call__(self, workspace, ask_tool):
         agent = CapturingAgent(workspace)
         self.built.append(agent)
         return agent
@@ -166,19 +161,3 @@ def test_unknown_command_still_does_not_create_session(root, builder):
     assert "未知命令" in command_text(session.event_snapshot()[0])
     assert session.snapshot()["current_session"] is None
     assert session.snapshot()["draft"] is True
-
-
-@pytest.mark.parametrize("mode", ["plan", "build", "trusted"])
-def test_skill_command_works_in_every_mode(root, builder, mode):
-    skill_dir = write_skill(root, "review", "review", "评审", "# 评审")
-    client, session = make_client(root, builder)
-
-    resp = client.post("/api/mode", json={"mode": mode})
-    assert resp.status_code == 200
-
-    submit(client, session, "/review 审一下")
-
-    assert builder.last.runs == [
-        f'<skill name="review" dir="{skill_dir}"># 评审</skill>\n\n审一下'
-    ]
-    assert builder.last.guard.mode is AgentMode(mode)

@@ -1,9 +1,8 @@
 """沙箱后端抽象。
 
-这一层只回答"如何把任意 argv 关进内核围栏", 不做策略判定(策略在
-`agents/fs/policy.py`)。调用方通过 `SandboxProvider` 拿到具体后端, 把任意
-argv 包装成受限 argv 后交给 `subprocess` 执行。
-
+这一层只回答"如何把任意 argv 关进内核围栏", 不做策略判定。调用方通过
+`SandboxProvider` 拿到具体后端, 把任意 argv 包装成受限 argv 后交给
+`subprocess` 执行。
 """
 from __future__ import annotations
 
@@ -11,10 +10,7 @@ import os
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, Sequence, runtime_checkable
-
-if TYPE_CHECKING:
-    from ..fs import SandboxPolicy
+from typing import Protocol, Sequence, runtime_checkable
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -34,6 +30,15 @@ _DEFAULT_DENIAL_SIGNATURES: tuple[str, ...] = (
     "permission denied",
     "operation not permitted",
 )
+
+
+@dataclass(frozen=True)
+class SandboxRoots:
+    """一次执行允许读写的根；由调用方从当前策略计算后传入。"""
+
+    read_roots: tuple[str, ...] = ()
+    write_roots: tuple[str, ...] = ()
+    read_all: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,33 +75,53 @@ class SandboxBackend(Protocol):
         """本机是否可用(探测一次, 实现内部应缓存)。"""
         ...
 
-    def confine(self, argv: Sequence[str], policy: "SandboxPolicy") -> ConfinedCommand:
+    def confine(self, argv: Sequence[str], roots: SandboxRoots) -> ConfinedCommand:
         """把任意 argv 包装成受限命令。不可用时应抛 SandboxUnavailableError。"""
         ...
 
 
-def write_roots(policy: "SandboxPolicy") -> list[str]:
-    """一次 workspace-write 执行允许写入的根(规范化、去重、仅取已存在目录)。
-
-    一期只放行工作区 + 额外可写根 + 系统临时目录; 不放行 HOME / venv / 缓存。
-    read-only / danger-full-access 返回空(前者无写根, 后者不包装)。
-    """
-    from ..fs import SandboxMode
-
-    if policy.mode != SandboxMode.WORKSPACE_WRITE:
-        return []
-    candidates = [policy.workspace_root.display_path]
-    candidates += [root.display_path for root in policy.extra_writable]
-    candidates += ["/tmp", tempfile.gettempdir()]
+def _existing_roots(candidates: Sequence[str], *, dirs_only: bool) -> list[str]:
+    """realpath 归一、去重、只保留已存在路径。"""
     seen: set[str] = set()
     roots: list[str] = []
     for raw in candidates:
         real = os.path.realpath(raw)
-        if real in seen or not os.path.isdir(real):
+        if real in seen or not os.path.exists(real):
+            continue
+        if dirs_only and not os.path.isdir(real):
             continue
         seen.add(real)
         roots.append(real)
     return roots
+
+
+def system_read_roots() -> list[str]:
+    """命令能启动所需的最小系统读根（含当前解释器前缀）。"""
+    return _existing_roots(SYSTEM_READ_ROOTS, dirs_only=False)
+
+
+def read_roots_for(roots: SandboxRoots) -> list[str]:
+    """一次执行允许读取的根。
+
+    read_all 时返回根目录 "/"（全盘可读）; 否则是系统最小集 + 调用方给的
+    可读根。读根可以是文件（如 /etc/passwd），启动器对文件只授予 read_file。
+    """
+    if roots.read_all:
+        return ["/"]
+    return _existing_roots([*SYSTEM_READ_ROOTS, *roots.read_roots], dirs_only=False)
+
+
+def write_roots_for(roots: SandboxRoots) -> list[str]:
+    """一次执行允许写入的根。
+
+    没有写根表示只读（不额外放行 /tmp）; 有写根时补上 /tmp 与系统临时目录，
+    否则命令无法创建临时文件。
+    """
+    if not roots.write_roots:
+        return []
+    return _existing_roots(
+        [*roots.write_roots, "/tmp", tempfile.gettempdir()], dirs_only=True
+    )
 
 
 # 系统命令运行所需的最小可读根。
@@ -143,32 +168,3 @@ SYSTEM_READ_ROOTS: tuple[str, ...] = (
     # 系统级 git 配置(不存在时由 read_roots 过滤掉)。
     "/etc/gitconfig",
 ) + _interpreter_read_roots()
-
-
-def read_roots(policy: "SandboxPolicy") -> list[str]:
-    """一次执行允许读取的根(系统最小集 + 策略可读根)。
-
-    - read_all(trusted) 直接返回 ["/"]: 全盘可读, 写仍由 write_roots 限制;
-    - 可读根 = SYSTEM_READ_ROOTS + readable_roots(policy)(项目目录 + 用户批准根);
-    - 与 write_roots 不同, 读根可以是文件(如 /etc/passwd), 启动器对文件
-      只授予 read_file, 对目录授予 read_file + read_dir;
-    - 与 write_roots 一致: realpath 归一、去重、只保留已存在路径;
-    - danger-full-access 不包装执行, 返回空(表示不做读限制)。
-    """
-    from ..fs import SandboxMode, readable_roots
-
-    if getattr(policy, "read_all", False):
-        return ["/"]
-    if policy.mode == SandboxMode.DANGER_FULL_ACCESS:
-        return []
-    candidates = list(SYSTEM_READ_ROOTS)
-    candidates += [root.display_path for root in readable_roots(policy)]
-    seen: set[str] = set()
-    roots: list[str] = []
-    for raw in candidates:
-        real = os.path.realpath(raw)
-        if real in seen or not os.path.exists(real):
-            continue
-        seen.add(real)
-        roots.append(real)
-    return roots

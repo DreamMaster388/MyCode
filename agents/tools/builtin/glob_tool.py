@@ -3,28 +3,25 @@ from typing import Dict, Any, List, Optional, TYPE_CHECKING
 from ..base import Tool, ToolParameter
 from ..response import ToolResponse
 from ..errors import ToolErrorCode
-from .fs_access import _FsTool, _permit_scoped
+from .fs_paths import PathTool
 
 if TYPE_CHECKING:
     from ..registry import ToolRegistry
 
 
-class GlobTool(Tool, _FsTool):
-    access_kind = "read"
-    path_params = ("path",)
+class GlobTool(Tool, PathTool):
 
     def __init__(self, 
                  project_root: str = ".",
                  registry: Optional['ToolRegistry'] = None,
                  working_dir: Optional[str] = None,
-                 policy=None,
                  policy_provider=None,
-                 access_guard=None):
+                 approval=None):
         super().__init__(
             name="Glob",
             description="Search for files matching a pattern in the working directory and return the names of the files found.",
         )
-        self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
+        self._init_paths(project_root, working_dir, policy_provider, approval)
         self.registry = registry
 
     def get_parameters(self) -> List[ToolParameter]:
@@ -39,7 +36,6 @@ class GlobTool(Tool, _FsTool):
                               required=False),
             ]
 
-    @_permit_scoped
     def run(self, parameters: Dict[str, Any]) -> ToolResponse:
         pattern = parameters.get("pattern")
         
@@ -47,9 +43,9 @@ class GlobTool(Tool, _FsTool):
             return ToolResponse.error(code=ToolErrorCode.INVALID_PARAM, 
                                         message="Missing required parameters: 'pattern'.")
 
-        # 读路径先过策略: 可读根之外直接拒绝, 不启动 rg。
         target_path = parameters.get("path") or "."
-        _, err = self._prepare_read(target_path)
+        target_full = self._resolve(target_path)
+        err = self._check_access("read", target_full)
         if err:
             return err
 

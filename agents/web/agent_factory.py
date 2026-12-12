@@ -1,15 +1,14 @@
-"""按工作区构造 agent：沙箱根、工具基准与 bash 工作目录都取该目录。"""
+"""按工作区构造 agent：工具基准与 Bash 工作目录都取该目录。"""
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional
 
 from ..agent.code_agent import CodeAgent
-from ..core.approval import ApprovalHandler
 from ..core.app_config import Config
 from ..core.llm import HelloAgentsLLM
 from ..core.llm_factory import build_llm
-from ..core.security import build_security
+from ..security import AccessPolicy
 from ..tools.builtin import (
     BashTool,
     EditTool,
@@ -18,55 +17,56 @@ from ..tools.builtin import (
     ReadTool,
     WriteTool,
 )
+from .context import AgentContext
 from ..tools.registry import ToolRegistry
 
 
 def build_agent(
     workspace: Path | str,
-    approval_handler: Optional[ApprovalHandler] = None,
+    context: Optional[AgentContext] = None,
     config: Optional[Config] = None,
 ) -> CodeAgent:
     """在工作区根上构造一次 agent；切换工作区时整体重建。"""
     root = str(Path(workspace).resolve())
     config = config or Config(trace={"enabled": True})
-    security = build_security(config, root, approval_handler)
-    guard = security.mode_guard
+    ask_tool = context.ask_tool if context is not None else None
+    security = context.security if context is not None else None
+    approval = context.approval if context is not None else None
+    policy_provider = (
+        (lambda: security.policy(root)) if security is not None else None
+    )
+    allow_all = lambda: AccessPolicy(
+        workspace=root,
+        read_all=True,
+        write_roots=("/",),
+        write_allowed=True,
+        approval_allowed=False,
+    )
+    file_policy_provider = (
+        policy_provider if config.security.path_guard.enabled else allow_all
+    )
+    file_approval = approval if config.security.path_guard.enabled else None
 
     registry = ToolRegistry()
-    ask_tool = getattr(approval_handler, "ask_tool", None)
     if ask_tool is not None and config.tools.AskUser.enabled:
         registry.register_tool(ask_tool)
     tool_factories = {
-        "Read": lambda: ReadTool(
-            project_root=root, working_dir=root, policy=security.file_policy,
-            policy_provider=security.file_policy_provider,
-            access_guard=security.file_access_guard,
-        ),
-        "Write": lambda: WriteTool(
-            project_root=root, working_dir=root, policy=security.file_policy,
-            policy_provider=security.file_policy_provider,
-            access_guard=security.file_access_guard,
-        ),
-        "Edit": lambda: EditTool(
-            project_root=root, working_dir=root, policy=security.file_policy,
-            policy_provider=security.file_policy_provider,
-            access_guard=security.file_access_guard,
-        ),
+        "Read": lambda: ReadTool(project_root=root, working_dir=root,
+                                 policy_provider=file_policy_provider, approval=file_approval),
+        "Write": lambda: WriteTool(project_root=root, working_dir=root,
+                                   policy_provider=file_policy_provider, approval=file_approval),
+        "Edit": lambda: EditTool(project_root=root, working_dir=root,
+                                 policy_provider=file_policy_provider, approval=file_approval),
         "Bash": lambda: BashTool(
-            project_root=root, policy=security.bash_policy,
-            policy_provider=security.bash_policy_provider,
-            sandbox_backend=security.sandbox_backend,
+            project_root=root,
+            policy_provider=policy_provider,
+            sandbox_backend=config.security.kernel_sandbox.backend,
+            kernel_sandbox=config.security.kernel_sandbox.enabled,
         ),
-        "Grep": lambda: GrepTool(
-            project_root=root, working_dir=root, policy=security.file_policy,
-            policy_provider=security.file_policy_provider,
-            access_guard=security.file_access_guard,
-        ),
-        "Glob": lambda: GlobTool(
-            project_root=root, working_dir=root, policy=security.file_policy,
-            policy_provider=security.file_policy_provider,
-            access_guard=security.file_access_guard,
-        ),
+        "Grep": lambda: GrepTool(project_root=root, working_dir=root,
+                                 policy_provider=file_policy_provider, approval=file_approval),
+        "Glob": lambda: GlobTool(project_root=root, working_dir=root,
+                                 policy_provider=file_policy_provider, approval=file_approval),
     }
     for name, factory in tool_factories.items():
         if getattr(config.tools, name).enabled:
@@ -76,7 +76,6 @@ def build_agent(
         name="CodingAgent",
         llm=build_llm(config, llm_cls=HelloAgentsLLM),
         tool_registry=registry,
-        mode_guard=guard,
         system_prompt=config.agent.prompt,
         config=config,
         max_steps=config.agent.max_steps,

@@ -6,7 +6,7 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
 
 - 一个可落地的多步编码智能体主循环；
 - 专用工具优先、Bash 兜底的工具体系；
-- 应用层路径策略 + 内核围栏的双层安全边界；
+- 一份会话安全状态 + 唯一判定 + 内核围栏；
 - 可复现的 SWE-bench 容器评测闭环。
 
 ---
@@ -16,7 +16,7 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
 - [评测结果](#评测结果)
 - [核心设计](#核心设计)
   - [1. 基础编码智能体架构](#1-基础编码智能体架构)
-  - [2. 双层安全模型](#2-双层安全模型)
+  - [2. 安全模型](#2-安全模型)
   - [3. 上下文管理体系](#3-上下文管理体系)
   - [4. 评测系统](#4-评测系统)
 - [快速开始](#快速开始)
@@ -31,7 +31,7 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
 
 ## 评测结果
 
-在 SWE-bench Lite 300 实例上，用 `deepseek-v4-flash`、禁网容器（`max_steps=50`、`workers=3`、`path_guard=True`）完成了一轮 2×2 消融：上下文治理开/关 × 六工具/仅 Bash。
+在 SWE-bench Lite 300 实例上，用 `deepseek-v4-flash`、禁网容器（`max_steps=50`、`workers=3`）完成了一轮 2×2 消融：上下文治理开/关 × 六工具/仅 Bash。
 
 | 配置 | 上下文治理 | 工具集 | resolved | 非空补丁 | 总费用 |
 | --- | --- | --- | ---: | ---: | ---: |
@@ -79,7 +79,7 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
 
 **页面入口**
 
-模式切换和权限路径都在页面上完成：
+模式切换和授权目录都在页面上完成：
 
 - 输入框左下角的模式按钮切换 `plan` / `build` / `trusted`；
 - 右侧权限面板查看和增删工作区外的读、写目录；
@@ -109,39 +109,47 @@ MyCode 是一个运行在本地浏览器中的编码智能体（Coding Agent）�
           写回历史，进入下一轮
 ```
 
-### 2. 双层安全模型
+### 2. 安全模型
 
-编码智能体和聊天机器人最大的区别是：它会真的执行命令、真的改文件。安全边界不能只靠提示词。
+编码智能体和聊天机器人最大的区别是：它会真的执行命令、真的改文件。安全边界不能只靠提示词。MyCode 把 web 侧安全收成一份状态、一份策略和一处判定，内核围栏只负责最终边界。
 
-MyCode 把安全拆成两层：**应用层决定“能不能做”**，**内核层保证“只能做到这里”**。
+#### 一份状态、一份策略、一处判定
 
-#### 第一层：模式、路径策略与审批
+- 每个会话持有唯一的 `SecurityState`：`preset` 加读、写两份 grant；
+- `AccessPolicy` 由状态派生，`decide(policy, kind, path)` 返回 `allow` / `ask` / `deny`，是唯一的应用层判定；
+- 文件工具用 `decide` 判定；Bash 从同一策略取读写根交给内核后端，不再各自维护策略副本；
+- 页面快照、模式切换、审批授权、面板撤销都读写这一份状态；Agent 不持有安全状态，切换会话就是换一个状态对象。
 
-三种运行模式覆盖不同的工作场景：
+#### 三种模式
 
-| 模式 | 专用工具可读 | 可写 | 越界访问 |
+| preset | 可读 | 可写 | 越界访问 |
 | --- | --- | --- | --- |
-| `plan` | 项目目录 + 权限路径 | 无 | 外部读需审批；写拒绝 |
-| `build` | 项目目录 + 权限路径 | 项目目录 + 权限路径 | 外部读/写需审批 |
-| `trusted` | 全盘 | 项目目录 + 权限路径 | 读全盘；越界写拒绝 |
+| `plan` | 工作区 + 授权目录 | 无 | 读需审批；写拒绝 |
+| `build` | 工作区 + 授权目录 | 工作区 + 授权目录 | 读/写需审批 |
+| `trusted` | 全盘 | 工作区 + 授权目录 | 读放行；写拒绝不审批 |
 
 - `plan` 用于只读探索和方案设计，从策略上就不可能修改文件；
-- `build` 是日常编码模式，项目目录内直接读写；项目外读/写会在对话里请求审批，也可以先在右侧权限面板添加路径；
+- `build` 是日常编码模式，工作区内直接读写；工作区外读/写会在对话里请求审批；
 - `trusted` 放开全盘读取，但仍限制写入范围，避免“信任模式”变成“全盘可写”。
 
-web 模式下模型越界读/写会在对话里弹出「权限审批」卡片：用户可选「仅本次」「永久允许」或「拒绝」，永久允许把对应目录加入当前会话的权限路径；审批直接调用 `AskUser` 的选择卡片（始终单题、先选后提交），不经过模型，也不允许自由输入，选择结果最终作为触发工具的结果回到页面。`plan` 的写和 `trusted` 的越界写仍在策略层直接拒绝，不弹卡。审批等待页面回答，页面断开时本轮会一直等待，直到重连或取消。用户也可以继续通过右侧权限面板手动添加读、写目录；权限路径按会话保存在当前进程内存中，不跨进程持久化。
+新会话默认模式来自 `security.mode`；切换模式保留已有授权目录。模型越界读/写时弹出「权限审批」卡片：可选「仅本次」「永久允许」或「拒绝」，永久允许把目标目录写入对应 grant；审批复用 `AskUser` 单题卡片，不经过模型；`AskUser` 未启用时按拒绝处理。右侧权限面板只展示已生效的授权目录并支持撤销，不再手动添加路径。状态按会话保存在当前进程内存中，不跨进程持久化。
 
-#### 第二层：Bash 的内核围栏
+#### 内核围栏
 
-Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；但它始终运行在内核围栏内：
+Bash 不进入逐次审批，因为每次执行都弹窗会失去交互价值；开启内核沙箱时：
 
-- Linux 下优先使用 **Landlock**，同时限制读和写；
-- Landlock 不可用时降级到 **bwrap**，仍然提供写围栏；
+- Linux 下优先使用 **Landlock**，同时限制读和写；不可用时降级到 **bwrap**，仍提供写围栏；
 - 两者都不可用时直接拒绝执行，绝不退回无围栏运行；
-- 系统读根按“命令能启动”的最小集合收敛，不再整目录放开 `/etc`、`/proc`、`/sys`；
-- 写范围限定在项目目录、用户批准目录和必要的临时目录。
+- 系统读根按“命令能启动”的最小集合收敛，不整目录放开 `/etc`、`/proc`、`/sys`；
+- 写范围限定在工作区、授权目录和必要的临时目录；`plan` 没有写根。
 
-内核规则在 `exec` 之后继续生效，因此 `env`、`sh -c`、`xargs`、管道和重定向都无法绕过。应用层负责策略与审批体验，内核层负责最终边界，两者职责不重叠。
+内核规则在 `exec` 之后继续生效，因此 `env`、`sh -c`、`xargs`、管道和重定向都无法绕过。应用层负责策略与审批体验，内核层负责最终边界。
+
+#### 两个开关
+
+- `security.path_guard`：关闭后文件工具不接策略，读写全放行且不产生审批；
+- `security.kernel_sandbox`：关闭后 Bash 不包装内核围栏，直接执行；
+- 两个开关互相独立，都在构造期装配；eval worker 不接入应用层安全模块，容器隔离是唯一安全边界。
 
 ### 3. 上下文管理体系
 
@@ -164,8 +172,8 @@ MyCode 作为无状态 worker 执行单实例任务：
 
 - 实验平台负责数据集、消融臂、任务队列、并发、判分与结果汇总；
 - worker 接收一条完整 SWE-bench 实例记录，按一份固定 YAML 构建 Agent，在容器内执行并返回单实例结果（补丁、状态、usage、诊断、上下文用量）；
-- 默认关闭容器网络，文件工具在容器内做路径校验；`security.path_guard` 可显式关闭；
-- `configs/arms/` 提供 `full`、`naive`、`bash-only`、`guard-off` 四份完整 YAML 样例，提示词全文写在配置里；
+- 默认关闭容器网络；worker 不接入应用层安全模块，容器隔离是唯一安全边界；
+- `configs/arms/` 提供 `full`、`naive`、`bash-only` 三份完整 YAML 样例，提示词全文写在配置里；
 - Agent 循环当前在宿主机，文件读写与命令执行进入实例容器；agent 在容器内运行与内核沙箱实验后续接入。
 
 ---
@@ -198,7 +206,7 @@ python -m agents
 `python main.py` 启动服务后，在浏览器打开终端打印的地址（或 SSH 隧道地址）。选择工作区后：
 
 - 输入框左下角的模式按钮切换 `plan` / `build` / `trusted`；
-- 右侧权限面板查看、添加、删除工作区外的读、写目录；
+- 右侧权限面板查看、撤销已生效的授权目录；
 - 模型需要拍板或越界访问时，对话区出现选择卡片；逐题选择或输入后一次提交，或整批取消；
 - 消息、思考、正文与工具调用在对话区流式显示；
 - 输入 `/技能名 请求` 调用启动目录 `.agents/skills` 下的技能；请求可为空或跨多行，技能正文会拼在请求前交给模型，页面与会话标题仍显示原文；
@@ -207,7 +215,7 @@ python -m agents
 
 技能放在启动目录的 `.agents/skills/<目录>/SKILL.md`，frontmatter 至少要有 `name` 与 `description`，命令名取 `name`。名字区分大小写，只识别消息首段；每次调用前重扫目录，新增或修改 `SKILL.md` 后下一条命令即生效。同名技能按目录名排序取第一个，坏文件会被跳过。
 
-`/mode`、`/allow` 已移除；模式与权限路径按会话保存在当前进程内存中，重启回默认。
+`/mode`、`/allow` 已移除；模式与授权目录按会话保存在当前进程内存中，重启回默认。
 
 ---
 
@@ -219,16 +227,16 @@ MyCode/
 ├── agents/
 │   ├── agent/              # CodeAgent 主循环
 │   ├── web/                # 页面、会话、SSE、AskUser 与 web 审批
-│   ├── tools/              # 工具注册、专用工具、Bash、路径授权
-│   ├── fs/                 # 路径身份与读写策略
+│   ├── tools/              # 工具注册、专用工具与 Bash
+│   ├── security/           # 会话安全状态、策略与唯一判定
 │   ├── sandbox/            # Landlock / bwrap 内核围栏
 │   ├── context/            # 历史存储、builder、裁剪/摘要模块
 │   ├── cli/                # 输入框命令识别与未知命令提示
-│   ├── core/               # LLM 客户端、流式事件、配置、审批
+│   ├── core/               # LLM 客户端、流式事件、配置
 │   ├── observability/      # trace 记录
 │   └── skill/              # 技能加载
-├── configs/arms/           # 四个评测臂的完整 worker YAML
-├── eval/                   # worker 单实例容器执行、容器工具与路径守卫
+├── configs/arms/           # 三个评测臂的完整 worker YAML
+├── eval/                   # worker 单实例容器执行、容器工具与补丁提取
 ├── test/                   # pytest 单元与集成测试
 └── requirements.txt
 ```
@@ -243,13 +251,11 @@ python -m pytest test/
 
 当前测试覆盖：
 
-- 模式切换、策略判定与审批决策；
-- AskUser 多题选择卡片与 web 页面审批；
-- 文件工具的读写鉴权与一次性/永久批准；
-- Landlock 启动器、读写围栏、后端选择；
-- Bash 在围栏内的执行与拒绝识别；
-- Web 模式/权限契约、历史管理与补丁提取；
-- 统一配置加载、上下文/安全构造期装配、worker 单实例结果与容器路径守卫；
+- 三档 preset、单一判定与 grant 行为；
+- 文件工具与 Bash 的 allow/ask/deny、审批 once/always/deny 与面板撤销；
+- Landlock 启动器、读写围栏、后端选择与 fail-closed；
+- Web 模式契约、历史管理与补丁提取；
+- 统一配置加载、上下文装配、worker 单实例结果；
 - 技能命令的命中、注入、热更新与坏技能容错。
 
 沙箱相关集成用例需要 Linux Landlock 支持。
@@ -287,24 +293,21 @@ python -m pytest test/
 | 模块 | 内容 |
 | --- | --- |
 | `agents/agent/code_agent.py` | 编码智能体主循环：Function Calling、流式事件、工具执行、步数与 Token 预算、收尾兜底、摘要 usage 记账与 trace |
-| `agents/core/mode.py` | `AgentMode`（plan / build / trusted）与 `ModeGuard`：模式到策略的映射、批准目录、审批入口 |
-| `agents/core/approval.py` | 审批请求与决策模型、无交互默认拒绝 |
-| `agents/web/` | 页面、会话与 SSE、AskUser 多题选择卡片、web 审批适配 |
-| `agents/fs/` | 路径身份解析、读写策略、可读/可写根、`read_all` |
+| `agents/security/` | 会话安全状态、`AccessPolicy`、`decide` 与三档 preset |
+| `agents/web/` | 页面、会话与 SSE、AskUser 选择卡片、审批适配与授权目录面板 |
 | `agents/sandbox/` | Landlock / bwrap 后端、Landlock 启动器、后端选择与通用 `argv` 包装 |
 | `agents/cli/` | 输入框命令识别与未知命令提示 |
-| `agents/tools/builtin/` 新增 | `bash_tool.py`、`grep_tool.py`、`glob_tool.py`、`fs_access.py` |
-| `eval/` | worker 单实例容器执行、Docker 实例沙箱、容器版工具、路径守卫、补丁提取 |
-| `test/` | 模式、策略、审批、工具、沙箱、Web 契约、上下文与评测相关测试 |
+| `agents/tools/builtin/` 新增 | `bash_tool.py`、`grep_tool.py`、`glob_tool.py`、`fs_paths.py` |
+| `eval/` | worker 单实例容器执行、Docker 实例沙箱、容器版工具、补丁提取 |
+| `test/` | 安全判定、工具、沙箱、Web 契约、上下文与评测相关测试 |
 | 文档 | `README.md` |
 
 ### 在框架文件上的改造
 
 | 文件 | 改动内容 |
 | --- | --- |
-| `agents/core/agent.py` | 接入 `ModeGuard`；接入 `HistoryManager` 与 `ContextBuilder`；移除工具输出截断组件与技能工具自动注册 |
+| `agents/core/agent.py` | 接入 `HistoryManager` 与 `ContextBuilder`；移除工具输出截断组件与技能工具自动注册 |
 | `agents/core/app_config.py` | 统一配置模型与 YAML 加载：八段配置、默认值、fail-fast、敏感项只走环境变量 |
-| `agents/core/security.py` | 路径校验与内核沙箱两层安全的构造期装配 |
 | `agents/core/llm_factory.py` | 按配置构造 LLM 客户端，密钥仍从环境变量读取 |
 | `agents/core/message.py` | 增加历史 id、`tool_call_id`、`tool_calls`、摘要 `replace` 完整 id 列表，以及 LLM 字典互转 |
 | `agents/context/history.py` | 重构为只追加历史存储；token 计量迁到 builder，摘要/上下文组装迁出 |
@@ -314,13 +317,12 @@ python -m pytest test/
 | `agents/core/llm.py` | 新增带工具调用的流式接口 |
 | `agents/core/llm_adapters.py` | OpenAI 适配器支持流式工具调用、思考过程与用量统计 |
 | `agents/core/llm_response.py` | 新增流式 chunk 类型、工具调用结构、`reasoning_content` |
-| `agents/tools/base.py` | 新增 `access_kind` / `path_params` 能力元数据 |
 | `agents/tools/registry.py` | 工具名大小写不敏感索引、查找与熔断器键归一 |
 | `agents/tools/builtin/__init__.py` | 只导出存留的 `Read` / `Write` / `Edit` / `Bash` / `Grep` / `Glob` / `Recall` 工具 |
-| `agents/tools/builtin/recall_tool.py` | 历史召回工具：按 `HistoryManager` 下标取回原文或内容切片，不接入沙箱与 `ModeGuard` |
-| `agents/tools/builtin/file_tools.py` | Read/Write/Edit 接入路径身份、读写鉴权与审批；写入为直接覆盖 + 路径串行化，保 BOM 与换行风格 |
+| `agents/tools/builtin/recall_tool.py` | 历史召回工具：按 `HistoryManager` 下标取回原文或内容切片，不接入沙箱 |
+| `agents/tools/builtin/file_tools.py` | Read/Write/Edit 接入路径解析、读写判定与审批；写入为直接覆盖 + 路径串行化，保 BOM 与换行风格 |
 | `agents/skill/loader.py` | 改为技能命令加载器：按 frontmatter `name` 扫描、按需读取正文、每次调用重扫，处理同名与坏文件 |
-| `main.py` | Web 服务入口：CodeAgent 流式循环、命令识别、模式守卫与工具策略 |
+| `main.py` | Web 服务入口：加载配置、启动 WebSession 与页面服务 |
 | `requirements.txt` | 调整依赖下限，移除 `tiktoken`，补充 `PyYAML`，测试/评测依赖标注为可选 |
 | `.gitignore` | 增加运行日志、评测产物、`.opencode/`、临时文件等忽略项 |
 
