@@ -11,27 +11,21 @@ from agents.web.session import BindConfig, WebSession
 class FakeAgent:
     """替代真实 agent：记录构造时的根与 finalize 次数。"""
 
-    def __init__(self, workspace, approval_handler):
+    def __init__(self, workspace, ask_tool):
         self.workspace = workspace
-        self.approval_handler = approval_handler
+        self.ask_tool = ask_tool
         self.finalize_calls = 0
 
     def finalize_trace(self):
         self.finalize_calls += 1
-
-    @property
-    def mode_guard(self):
-        from agents.core.mode import ModeGuard
-
-        return ModeGuard()
 
 
 class Builder:
     def __init__(self):
         self.built = []
 
-    def __call__(self, workspace, approval_handler):
-        agent = FakeAgent(workspace, approval_handler)
+    def __call__(self, workspace, ask_tool):
+        agent = FakeAgent(workspace, ask_tool)
         self.built.append(agent)
         return agent
 
@@ -196,11 +190,11 @@ class ExplodingBuilder:
     def __init__(self):
         self.calls = 0
 
-    def __call__(self, workspace, approval_handler):
+    def __call__(self, workspace, ask_tool):
         self.calls += 1
         if self.calls > 1:
             raise RuntimeError("模型不可用")
-        return FakeAgent(workspace, approval_handler)
+        return FakeAgent(workspace, ask_tool)
 
 
 def test_build_failure_keeps_previous_state(root):
@@ -220,9 +214,9 @@ def test_build_failure_keeps_previous_state(root):
 
 
 def test_build_output_does_not_enter_events(root):
-    def noisy_builder(workspace, approval_handler):
+    def noisy_builder(workspace, ask_tool):
         print("✅ 工具 'Read' 已注册。")
-        return FakeAgent(workspace, approval_handler)
+        return FakeAgent(workspace, ask_tool)
 
     session = WebSession(root, BindConfig(), agent_builder=noisy_builder)
     client = TestClient(create_app(session))

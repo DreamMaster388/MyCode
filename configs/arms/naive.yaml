@@ -60,14 +60,6 @@ context:
   recall:
     enabled: false
 
-security:
-  mode: build
-  path_guard:
-    enabled: true
-  kernel_sandbox:
-    enabled: true
-    backend: auto
-
 trace:
   enabled: false
   dir: memory/traces

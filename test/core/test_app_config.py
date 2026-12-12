@@ -4,7 +4,6 @@ import pytest
 from pydantic import ValidationError
 
 from agents.core.app_config import (
-    Config,
     ConfigError,
     api_key_from_env,
     load_config,
@@ -34,6 +33,7 @@ def test_partial_yaml_fills_defaults(tmp_path):
     assert config.security.mode == "build"
     assert config.security.path_guard.enabled is True
     assert config.security.kernel_sandbox.enabled is True
+    assert config.security.kernel_sandbox.backend == "auto"
     assert config.web.port == 8000
     assert config.worker.task_timeout == 3600
 

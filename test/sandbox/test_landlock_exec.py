@@ -6,8 +6,7 @@ import sys
 
 import pytest
 
-from agents.fs import SandboxMode, build_policy
-from agents.sandbox import LandlockBackend, read_roots as sandbox_read_roots
+from agents.sandbox import LandlockBackend, SandboxRoots, read_roots_for
 from agents.sandbox.landlock_exec import (
     LAUNCHER_ERROR_EXIT,
     _ACCESS_FS,
@@ -26,8 +25,8 @@ _LAUNCHER = os.path.abspath(
 
 
 def _read_roots(ws):
-    """工作区策略对应的读根(系统 + 解释器 + 项目)。"""
-    return sandbox_read_roots(build_policy(SandboxMode.WORKSPACE_WRITE, ws))
+    """工作区对应读根(系统 + 解释器 + 项目)。"""
+    return read_roots_for(SandboxRoots(read_roots=(ws,)))
 
 
 def _run(mode, command, *, read_roots=(), write_roots=()):

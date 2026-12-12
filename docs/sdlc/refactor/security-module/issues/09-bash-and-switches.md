@@ -4,9 +4,9 @@
 
 **阻塞于：** 07
 
-**状态：** ready-for-agent
+**状态：** done
 
-- [ ] plan 下 Bash 无法写工作区；build 下工作区可写；trusted 下全盘可读、写仍限工作区与 grant。
-- [ ] `path_guard=false` 时文件工具全放行且不产生审批；`kernel_sandbox=false` 时 Bash 不包装；两个开关互不影响。
-- [ ] `backend=auto` 时按 landlock → bwrap 选择；两者都不可用时拒绝执行，不退回无围栏。
-- [ ] 沙箱测试覆盖裸读写根、开关关闭与 fail-closed；现有 pytest 全绿。
+- [x] plan 下 Bash 无法写工作区；build 下工作区可写；trusted 下全盘可读、写仍限工作区与 grant。
+- [x] `path_guard=false` 时文件工具全放行且不产生审批；`kernel_sandbox=false` 时 Bash 不包装；两个开关互不影响。
+- [x] `backend=auto` 时按 landlock → bwrap 选择；两者都不可用时拒绝执行，不退回无围栏。
+- [x] 沙箱测试覆盖裸读写根、开关关闭与 fail-closed；现有 pytest 全绿。

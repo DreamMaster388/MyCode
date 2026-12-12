@@ -14,7 +14,7 @@ class CommandRegistry:
         """文本是否会按命令处理（含未注册的命令名）。"""
         return bool(re.fullmatch(r"/\w+(?:\s.*)?", (text or "").strip()))
 
-    def check_command(self, text: str, guard=None) -> Optional[str]:
+    def check_command(self, text: str) -> Optional[str]:
         """已注册命令执行并返回文本；当前没有命令，形如命令的文本一律提示未知。"""
         if self.is_command(text):
             return "未知命令"

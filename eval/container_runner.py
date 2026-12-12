@@ -16,11 +16,10 @@ load_dotenv()
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
-from agents.core.security import build_security
 from agents.tools.registry import ToolRegistry
 
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
-from .docker_sandbox import CONTAINER_WORKDIR, DockerSandbox
+from .docker_sandbox import DockerSandbox
 from .swebench_io import eval_activation_prefix
 from .usage_summary import empty_context_usage
 
@@ -97,12 +96,10 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCo
     registry = ToolRegistry()
     for tool in build_container_tools(sandbox, _enabled_container_tools(config)):
         registry.register_tool(tool)
-    security = build_security(config, CONTAINER_WORKDIR)
     return InstrumentedCodeAgent(
         name="WorkerAgent",
         llm=build_llm(config),
         tool_registry=registry,
-        mode_guard=security.mode_guard,
         system_prompt=config.agent.prompt,
         config=config,
         max_steps=config.agent.max_steps,
@@ -166,11 +163,9 @@ def _worker_base_record(task: Dict[str, Any], config: Config) -> Dict[str, Any]:
         "error": "",
         "context_usage": empty_context_usage(),
         "diagnostics": {
-            "path_guard": config.security.path_guard.enabled,
             "cache_hit_available": False,
             "context_flags": _worker_context_flags(config),
             "tools": _enabled_container_tools(config),
-            "path_guard_denials": 0,
         },
     }
 
@@ -198,7 +193,6 @@ def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
             instance_id=task["instance_id"],
             activation=eval_activation_prefix(task),
             network=config.worker.container.network,
-            path_guard=config.security.path_guard.enabled,
         )
         ensure = sandbox.ensure_image(pull_timeout=config.worker.container.pull_timeout)
         if not ensure.ok:
@@ -221,10 +215,8 @@ def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
         meta = agent._session_metadata
         diag = dict(agent.diagnostics)
         diag["edited_files"] = sorted(diag["edited_files"])
-        diag["path_guard"] = config.security.path_guard.enabled
         diag["context_flags"] = _worker_context_flags(config)
         diag["tools"] = _enabled_container_tools(config)
-        diag["path_guard_denials"] = int(getattr(sandbox, "path_guard_denials", 0) or 0)
         diag["cache_hit_available"] = bool(meta.get("cache_hit_available", False))
         input_tokens = int(meta.get("input_tokens", 0) or 0)
         output_tokens = int(meta.get("output_tokens", 0) or 0)
@@ -249,10 +241,6 @@ def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
         )
     except Exception as exc:  # noqa: BLE001 - 单任务失败返回记录
         base["error"] = f"{type(exc).__name__}: {exc}"
-        if sandbox is not None:
-            base["diagnostics"]["path_guard_denials"] = int(
-                getattr(sandbox, "path_guard_denials", 0) or 0
-            )
     finally:
         if sandbox is not None:
             sandbox.stop()

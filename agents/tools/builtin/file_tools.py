@@ -24,8 +24,7 @@ from ..base import Tool, ToolParameter
 from ..response import ToolResponse
 from ..errors import ToolErrorCode
 
-from ...fs import SandboxPolicy
-from .fs_access import _FsTool, _permit_scoped
+from .fs_paths import PathTool
 from .path_lock import path_lock
 from .text_io import (
     NotUtf8Text,
@@ -40,7 +39,7 @@ if TYPE_CHECKING:
     from ..registry import ToolRegistry
 
 
-class ReadTool(Tool, _FsTool):
+class ReadTool(Tool, PathTool):
     """文件读取工具
 
     功能：
@@ -56,23 +55,20 @@ class ReadTool(Tool, _FsTool):
     - limit: 最大行数（可选，默认 2000，仅文件有效）
     """
 
-    access_kind = "read"
-    path_params = ("path",)
     
     def __init__(
         self,
         project_root: str = ".",
         working_dir: Optional[str] = None,
         registry: Optional['ToolRegistry'] = None,
-        policy: Optional[SandboxPolicy] = None,
         policy_provider=None,
-        access_guard=None,
+        approval=None,
     ):
         super().__init__(
             name="Read",
             description="读取文件内容或列出目录内容，支持行号范围和元数据缓存"
         )
-        self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
+        self._init_paths(project_root, working_dir, policy_provider, approval)
         self.registry = registry
     
     def get_parameters(self) -> List[ToolParameter]:
@@ -99,7 +95,6 @@ class ReadTool(Tool, _FsTool):
             )
         ]
     
-    @_permit_scoped
     def run(self, parameters: Dict[str, Any]) -> ToolResponse:
         """执行文件读取或目录列表"""
         path = parameters.get("path")
@@ -113,8 +108,9 @@ class ReadTool(Tool, _FsTool):
             )
 
         try:
-            # 解析路径
-            full_path, err = self._prepare_read(path)
+            # 解析路径并判定读权限
+            full_path = self._resolve(path)
+            err = self._check_access("read", full_path)
             if err:
                 return err
             
@@ -216,7 +212,7 @@ class ReadTool(Tool, _FsTool):
                         "mtime": mtime_str,
                         "path": relative_path
                     })
-                except Exception as e:
+                except Exception:
                     # 跳过无法访问的条目
                     continue
 
@@ -225,9 +221,9 @@ class ReadTool(Tool, _FsTool):
                 text = f"目录 '{path}' 为空"
             else:
                 lines = [f"目录 '{path}' 包含 {total_files} 个文件，{total_dirs} 个目录：\n"]
-                for entry in entries:
-                    type_icon = "📁" if entry["type"] == "directory" else "📄"
-                    lines.append(f"{type_icon} {entry['name']:<40} {entry['size']:>10} {entry['mtime']}")
+                for item in entries:
+                    type_icon = "📁" if item["type"] == "directory" else "📄"
+                    lines.append(f"{type_icon} {item['name']:<40} {item['size']:>10} {item['mtime']}")
                 text = "\n".join(lines)
 
             return ToolResponse.success(
@@ -253,11 +249,12 @@ class ReadTool(Tool, _FsTool):
 
     def _format_size(self, size: int) -> str:
         """格式化文件大小"""
+        value = float(size)
         for unit in ['B', 'KB', 'MB', 'GB']:
-            if size < 1024.0:
-                return f"{size:.1f}{unit}"
-            size /= 1024.0
-        return f"{size:.1f}TB"
+            if value < 1024.0:
+                return f"{value:.1f}{unit}"
+            value /= 1024.0
+        return f"{value:.1f}TB"
 
     def _format_time(self, timestamp: float) -> str:
         """格式化时间戳（兼容 Windows 和 Linux）"""
@@ -266,7 +263,7 @@ class ReadTool(Tool, _FsTool):
         return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-class WriteTool(Tool, _FsTool):
+class WriteTool(Tool, PathTool):
     """文件写入工具
 
     功能：
@@ -281,23 +278,20 @@ class WriteTool(Tool, _FsTool):
     - content: 文件内容
     """
 
-    access_kind = "write"
-    path_params = ("path",)
 
     def __init__(
         self,
         project_root: str = ".",
         working_dir: Optional[str] = None,
         registry: Optional['ToolRegistry'] = None,
-        policy: Optional[SandboxPolicy] = None,
         policy_provider=None,
-        access_guard=None,
+        approval=None,
     ):
         super().__init__(
             name="Write",
             description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM"
         )
-        self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
+        self._init_paths(project_root, working_dir, policy_provider, approval)
         self.registry = registry
 
     def get_parameters(self) -> List[ToolParameter]:
@@ -316,7 +310,6 @@ class WriteTool(Tool, _FsTool):
             )
         ]
 
-    @_permit_scoped
     def run(self, parameters: Dict[str, Any]) -> ToolResponse:
         """执行文件写入"""
         path = parameters.get("path")
@@ -335,8 +328,9 @@ class WriteTool(Tool, _FsTool):
             )
 
         try:
-            # 解析并授权写目标（越界返回 ACCESS_DENIED）
-            full_path, err = self._prepare_write(path)
+            # 解析写目标并判定写权限
+            full_path = self._resolve(path)
+            err = self._check_access("write", full_path)
             if err:
                 return err
 
@@ -376,7 +370,7 @@ class WriteTool(Tool, _FsTool):
             )
 
 
-class EditTool(Tool, _FsTool):
+class EditTool(Tool, PathTool):
     """文件编辑工具
 
     功能：
@@ -392,23 +386,20 @@ class EditTool(Tool, _FsTool):
     - new_string: 替换后的内容
     """
 
-    access_kind = "write"
-    path_params = ("path",)
 
     def __init__(
         self,
         project_root: str = ".",
         working_dir: Optional[str] = None,
         registry: Optional['ToolRegistry'] = None,
-        policy: Optional[SandboxPolicy] = None,
         policy_provider=None,
-        access_guard=None,
+        approval=None,
     ):
         super().__init__(
             name="Edit",
             description="精确替换文件内容；保留原有 BOM 与换行风格"
         )
-        self._init_fs(project_root, working_dir, policy, policy_provider, access_guard)
+        self._init_paths(project_root, working_dir, policy_provider, approval)
         self.registry = registry
 
     def get_parameters(self) -> List[ToolParameter]:
@@ -433,7 +424,6 @@ class EditTool(Tool, _FsTool):
             )
         ]
 
-    @_permit_scoped
     def run(self, parameters: Dict[str, Any]) -> ToolResponse:
         """执行文件编辑"""
         path = parameters.get("path")
@@ -459,8 +449,9 @@ class EditTool(Tool, _FsTool):
             )
 
         try:
-            # 解析并授权写目标（越界返回 ACCESS_DENIED）
-            full_path, err = self._prepare_write(path)
+            # 解析写目标并判定写权限
+            full_path = self._resolve(path)
+            err = self._check_access("write", full_path)
             if err:
                 return err
 

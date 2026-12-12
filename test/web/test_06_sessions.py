@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from agents.context.history import HistoryManager
 from agents.core.message import Message
-from agents.core.mode import ModeGuard
 from agents.core.streaming import StreamEvent, StreamEventType
 from agents.web.app import create_app
 from agents.web.session import BindConfig, WebSession
@@ -17,20 +16,16 @@ from agents.web.session import BindConfig, WebSession
 class RecordingAgent:
     """记录历史与输出；可选 gate 让 run 停在半途。"""
 
-    def __init__(self, workspace, approval_handler, gate=None):
+    def __init__(self, workspace, ask_tool, gate=None):
         self.workspace = workspace
         self.history_manager = HistoryManager()
-        self.guard = ModeGuard(project_root=str(workspace))
+        self.ask_tool = ask_tool
         self.gate = gate
         self.runs = []
         self.finalize_calls = 0
 
     def finalize_trace(self):
         self.finalize_calls += 1
-
-    @property
-    def mode_guard(self):
-        return self.guard
 
     def stream_run(self, text, **kwargs):
         self.runs.append(text)
@@ -54,8 +49,8 @@ class Builder:
         self.gate = gate
         self.built = []
 
-    def __call__(self, workspace, approval_handler):
-        agent = RecordingAgent(workspace, approval_handler, self.gate)
+    def __call__(self, workspace, ask_tool):
+        agent = RecordingAgent(workspace, ask_tool, self.gate)
         self.built.append(agent)
         return agent
 

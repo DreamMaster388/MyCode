@@ -4,11 +4,9 @@ from typing import Optional, List, Dict, Any, TYPE_CHECKING
 from .message import Message
 from .llm import HelloAgentsLLM
 from .app_config import Config
-from .mode import ModeGuard
 
 if TYPE_CHECKING:
     from ..tools.registry import ToolRegistry
-    from ..observability.trace_logger import TraceLogger
 
 
 class Agent(ABC):
@@ -27,8 +25,7 @@ class Agent(ABC):
         llm: HelloAgentsLLM,
         system_prompt: Optional[str] = None,
         config: Optional[Config] = None,
-        tool_registry: Optional['ToolRegistry'] = None,
-        mode_guard: Optional['ModeGuard'] = None
+        tool_registry: Optional['ToolRegistry'] = None
     ):
         self.name = name
         self.llm = llm
@@ -37,9 +34,6 @@ class Agent(ABC):
 
         # 工具注册表(可选)
         self.tool_registry = tool_registry
-
-        # 执行入口守卫: 未显式提供时默认 build; 要与工具共用同一 policy 请显式传入。
-        self.mode_guard = mode_guard or ModeGuard()
 
         # 上下文工程组件：工厂按开关装配，关闭的功能不实例化
         from ..context.history import HistoryManager

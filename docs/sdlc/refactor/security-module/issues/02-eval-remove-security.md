@@ -4,10 +4,10 @@
 
 **阻塞于：** 01
 
-**状态：** ready-for-agent
+**状态：** done
 
-- [ ] worker 构造 agent 时不再创建或传递安全守卫；容器工具执行前不注入任何路径检查。
-- [ ] worker 单实例结果不再含 `path_guard` / `path_guard_denials`；diagnostics 仍保留工具、上下文等既有字段。
-- [ ] 三个 arm YAML 中不再有 security 段；guard-off 臂删除，其余臂仍可按 worker 角色加载。
-- [ ] worker 相关测试通过，且不再 import 安全模型。
-- [ ] 现有 pytest 全绿。
+- [x] worker 构造 agent 时不再创建或传递安全守卫；容器工具执行前不注入任何路径检查。
+- [x] worker 单实例结果不再含 `path_guard` / `path_guard_denials`；diagnostics 仍保留工具、上下文等既有字段。
+- [x] 三个 arm YAML 中不再有 security 段；guard-off 臂删除，其余臂仍可按 worker 角色加载。
+- [x] worker 相关测试通过，且不再 import 安全模型。
+- [x] 现有 pytest 全绿。

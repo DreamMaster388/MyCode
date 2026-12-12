@@ -1,7 +1,7 @@
 """Recall 工具 - 按历史下标召回原始消息。
 
 模型通过 pruner 生成的“记忆 i”（偏移、长度）指路信息，调用本工具读取
-HistoryManager 中对应消息的原文；只读内存，不落盘、不接入沙箱与 ModeGuard。
+HistoryManager 中对应消息的原文；只读内存，不落盘、不接入沙箱。
 """
 
 from typing import Any, Dict, List, Optional

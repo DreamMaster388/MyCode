@@ -1,7 +1,6 @@
 """一次服务进程内的交互状态：启动目录、工作区、会话、输出缓冲与运行状态。"""
 from __future__ import annotations
 
-import os
 import re
 import threading
 import uuid
@@ -12,13 +11,12 @@ from typing import Any, Callable, Optional
 
 from ..cli.registry import CommandRegistry
 from ..context.history import HistoryManager
-from ..core.approval import ApprovalHandler
 from ..core.app_config import Config
-from ..core.mode import AgentMode
 from ..core.streaming import StreamEventType
-from ..fs import FsTarget, PathError, is_within, resolve_path
+from ..security import PRESET_NAMES, SecurityState
 from ..skill.loader import SkillLoader
 from .approval import WebApprovalHandler
+from .context import AgentContext
 from .ask_user_tool import (
     ASK_USER_TOOL_NAME,
     AskUserAnswer,
@@ -59,7 +57,7 @@ class BindConfig:
     port: int = DEFAULT_PORT
 
 
-AgentBuilder = Callable[[Path, Optional[ApprovalHandler]], object]
+AgentBuilder = Callable[[Path, object], object]
 
 
 @dataclass
@@ -76,9 +74,7 @@ class SessionRecord:
     agent: Any = None
     unopenable: bool = False
     # 运行态：只在本次进程内有效，不写盘。
-    mode: AgentMode = AgentMode.BUILD
-    read_roots: list[str] = field(default_factory=list)
-    write_roots: list[str] = field(default_factory=list)
+    security: SecurityState = field(default_factory=SecurityState)
 
     @property
     def is_draft(self) -> bool:
@@ -137,8 +133,10 @@ class WebSession:
             return session.agent if session is not None else None
 
     @property
-    def mode_guard(self):
-        return getattr(self.agent, "mode_guard", None)
+    def security_state(self):
+        with self._lock:
+            session = self._current_session
+            return session.security if session is not None else None
 
     @property
     def running(self) -> bool:
@@ -192,25 +190,14 @@ class WebSession:
                 if session is not None and session.session_id
                 else None
             )
-            mode = (
-                getattr(session.mode, "value", session.mode)
-                if session is not None
-                else AgentMode.BUILD.value
-            )
-            read_roots: list[str] = []
-            write_roots: list[str] = []
             if session is not None:
-                guard = getattr(session.agent, "mode_guard", None)
-                if guard is not None:
-                    read_roots = sorted(
-                        {root.display_path for root in guard.approved_read_roots}
-                    )
-                    write_roots = sorted(
-                        {root.display_path for root in guard.approved_write_roots}
-                    )
-                else:
-                    read_roots = sorted(session.read_roots)
-                    write_roots = sorted(session.write_roots)
+                mode = session.security.preset
+                read_roots = sorted(session.security.read_grants)
+                write_roots = sorted(session.security.write_grants)
+            else:
+                mode = self.config.security.mode
+                read_roots = []
+                write_roots = []
             return {
                 "startup_dir": str(self.startup_dir),
                 "workspaces": [self._label(path) for path in self.workspaces],
@@ -321,7 +308,8 @@ class WebSession:
         with self._lock:
             self._ensure_idle()
             target = self._validate_workspace(path)
-            agent = self._build_agent(target)
+            security = SecurityState(self.config.security.mode)
+            agent = self._build_agent(target, security)
             self._finalize_current()
             added = target not in self.workspaces
             if added:
@@ -332,7 +320,9 @@ class WebSession:
                         for meta in self._store.list_sessions(self._label(target))
                     ]
             self.current = target
-            self._current_session = SessionRecord(workspace=target, agent=agent)
+            self._current_session = SessionRecord(
+                workspace=target, agent=agent, security=security
+            )
             self._event_epoch += 1
             self._remember_workspace(target)
             self._running = False
@@ -368,11 +358,10 @@ class WebSession:
             if session.history is None:
                 data = self._load_session_data(session, target)
                 session.title = str(data.get("title") or session.title)
-            agent = self._build_agent(target)
+            agent = self._build_agent(target, session.security)
             try:
                 if session.history:
                     agent.history_manager.load_from_dict(session.history)
-                self._apply_runtime_state(session, agent)
             except WorkspaceError:
                 self._finalize_agent(agent)
                 raise
@@ -419,7 +408,8 @@ class WebSession:
             target = self._locate_workspace(workspace)
             session = self._find_session(target, session_id)
             is_current = session is self._current_session
-            agent = self._build_agent(target) if is_current else None
+            security = SecurityState(self.config.security.mode)
+            agent = self._build_agent(target, security) if is_current else None
             try:
                 self._store.delete(self._label(target), session_id)
             except OSError as exc:
@@ -427,7 +417,9 @@ class WebSession:
             if is_current:
                 self._finalize_current()
                 self.current = target
-                self._current_session = SessionRecord(workspace=target, agent=agent)
+                self._current_session = SessionRecord(
+                    workspace=target, agent=agent, security=security
+                )
                 self._event_epoch += 1
             sessions = self._sessions.get(target, [])
             if session in sessions:
@@ -435,7 +427,7 @@ class WebSession:
             self._bump_state()
             return self.snapshot()
 
-    # ---------------- 模式与权限 ----------------
+    # ---------------- 模式 ----------------
     def set_mode(self, mode: str) -> dict:
         """切换当前会话模式；无工作区或运行中拒绝。"""
         with self._lock:
@@ -443,90 +435,32 @@ class WebSession:
             session = self._current_session
             if session is None:
                 raise BusyError("请先选择工作区")
-            guard = getattr(session.agent, "mode_guard", None)
-            if guard is None:
-                raise BusyError("当前会话没有可用的模式守卫")
-            raw = str(mode or "").strip().lower()
-            try:
-                target = AgentMode(raw)
-            except ValueError as exc:
-                raise WorkspaceError(f"未知的模式: {mode}") from exc
-            guard.set_mode(target)
-            session.mode = guard.mode
-            self._bump_state()
-            return self.snapshot()
-
-    def add_permission(self, kind: str, path: str) -> dict:
-        """添加一条工作区外的读/写权限路径。"""
-        with self._lock:
-            self._ensure_idle()
-            session = self._current_session
-            guard = self._require_guard(session)
-            label = self._permission_kind(kind)
-            if label == "write" and guard.mode is AgentMode.PLAN:
-                raise WorkspaceError("plan 模式下不能添加写权限")
-            target = self._existing_directory(guard, path)
-            workspace = resolve_path(guard.project_root, guard.project_root)
-            if is_within(workspace, target):
-                raise WorkspaceError("工作区根及其子目录已包含在工作区内，无需添加")
-            if label == "read":
-                guard.add_read_root(target.display_path)
-            else:
-                guard.add_write_root(target.display_path)
-            self._capture_runtime_state(session)
+            value = str(mode or "").strip().lower()
+            if value not in PRESET_NAMES:
+                raise WorkspaceError(f"未知的模式: {mode}")
+            session.security.set_preset(value)
             self._bump_state()
             return self.snapshot()
 
     def remove_permission(self, kind: str, path: str) -> dict:
-        """移除一条读/写权限路径；不存在时按无操作处理。"""
+        """撤销一条审批产生的 grant；不存在时按无操作处理。"""
         with self._lock:
             self._ensure_idle()
             session = self._current_session
-            guard = self._require_guard(session)
-            label = self._permission_kind(kind)
+            if session is None:
+                raise BusyError("请先选择工作区")
+            label = str(kind or "").strip().lower()
+            if label not in ("read", "write"):
+                raise WorkspaceError(f"未知的权限类别: {kind}")
             raw = str(path or "").strip()
             if not raw:
                 raise WorkspaceError("路径不能为空")
-            try:
-                target = resolve_path(raw, guard.project_root)
-            except PathError as exc:
-                raise WorkspaceError(f"无法解析路径: {exc}") from exc
             if label == "read":
-                guard.remove_read_root(target.display_path)
+                session.security.remove_read_grant(raw)
             else:
-                guard.remove_write_root(target.display_path)
-            self._capture_runtime_state(session)
+                session.security.remove_write_grant(raw)
             self._bump_state()
             return self.snapshot()
-
-    @staticmethod
-    def _permission_kind(kind: str) -> str:
-        value = str(kind or "").strip().lower()
-        if value not in ("read", "write"):
-            raise WorkspaceError(f"未知的权限类别: {kind}")
-        return value
-
-    @staticmethod
-    def _require_guard(session: Optional[SessionRecord]):
-        if session is None:
-            raise BusyError("请先选择工作区")
-        guard = getattr(session.agent, "mode_guard", None)
-        if guard is None:
-            raise BusyError("当前会话没有可用的模式守卫")
-        return guard
-
-    @staticmethod
-    def _existing_directory(guard, path: str) -> FsTarget:
-        raw = str(path or "").strip()
-        if not raw:
-            raise WorkspaceError("路径不能为空")
-        try:
-            target = resolve_path(raw, guard.project_root)
-        except PathError as exc:
-            raise WorkspaceError(f"无法解析路径: {exc}") from exc
-        if not os.path.isdir(target.target_key):
-            raise WorkspaceError(f"目录不存在或不是目录: {target.display_path}")
-        return target
 
     # ---------------- 对话 ----------------
     def submit(self, text: str) -> None:
@@ -571,11 +505,7 @@ class WebSession:
     def _run_worker(self, text: str) -> None:
         """执行命令或一轮 agent，并在结束时复位运行状态。"""
         try:
-            guard = self.mode_guard
-            output = (
-                self._registry.check_command(text, guard)
-                if guard is not None else None
-            )
+            output = self._registry.check_command(text)
             if output is None:
                 self._run_agent(text)
             elif output:
@@ -881,7 +811,6 @@ class WebSession:
         history = getattr(session.agent, "history_manager", None)
         if history is not None:
             session.history = history.to_dict()
-        self._capture_runtime_state(session)
 
     def _finalize_current(self) -> None:
         """收尾当前会话：同步内容并关闭 trace；会话对象本身保留在列表里。"""
@@ -909,27 +838,6 @@ class WebSession:
     def _mark_corrupt(self, session: SessionRecord) -> None:
         session.unopenable = True
         self._bump_state()
-
-    def _apply_runtime_state(self, session: SessionRecord, agent) -> None:
-        """把会话记住的模式与批准目录装回新 agent。"""
-        guard = getattr(agent, "mode_guard", None)
-        if guard is None:
-            return
-        guard.set_mode(session.mode)
-        for path in session.read_roots:
-            guard.add_read_root(path)
-        for path in session.write_roots:
-            guard.add_write_root(path)
-
-    @staticmethod
-    def _capture_runtime_state(session: SessionRecord) -> None:
-        """把当前 agent 的模式与批准目录记到会话上，供切回来时恢复。"""
-        guard = getattr(session.agent, "mode_guard", None)
-        if guard is None:
-            return
-        session.mode = guard.mode
-        session.read_roots = [root.display_path for root in guard.approved_read_roots]
-        session.write_roots = [root.display_path for root in guard.approved_write_roots]
 
     def _load_session_data(self, session: SessionRecord, target: Path) -> dict:
         """按需从磁盘装入完整记录；损坏或旧格式时标记并拒绝。"""
@@ -1034,18 +942,25 @@ class WebSession:
                 return workspace
         raise WorkspaceError(f"该工作区不在列表中: {raw}")
 
-    def _build_agent(self, target: Path):
+    def _build_agent(self, target: Path, security: SecurityState):
         """构造 agent；运行期输出由进程级静默流统一丢弃。"""
         builder = self._agent_builder or _default_builder(self.config)
+        ask_tool = None
+        approval = None
+        if self.config.tools.AskUser.enabled:
+            ask_tool = AskUserTool(self._request_choice)
+            approval = WebApprovalHandler(security, ask_tool).request
+        context = AgentContext(
+            ask_tool=ask_tool,
+            security=security,
+            approval=approval,
+        )
         try:
-            return builder(target, self._new_approval_handler())
+            return builder(target, context)
         except Exception as exc:
             raise AgentBuildError(
                 f"无法在工作区 {self._label(target)} 初始化 agent: {exc}"
             ) from exc
-
-    def _new_approval_handler(self) -> ApprovalHandler:
-        return WebApprovalHandler(AskUserTool(self._request_choice))
 
     def shutdown(self) -> None:
         """进程退出前收尾：关闭当前 agent 的 trace 文件。"""
@@ -1098,6 +1013,6 @@ def _expand_skill(skill, request: str) -> str:
 def _default_builder(config: Config) -> AgentBuilder:
     from .agent_factory import build_agent
 
-    return lambda workspace, handler: build_agent(
-        workspace, handler, config=config
+    return lambda workspace, context: build_agent(
+        workspace, context=context, config=config
     )

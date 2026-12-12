@@ -12,7 +12,7 @@ def _load(name):
 
 
 def test_all_arms_load_as_worker_config():
-    for name in ("full", "naive", "bash-only", "guard-off"):
+    for name in ("full", "naive", "bash-only"):
         config = _load(name)
         assert config.agent.max_steps == 50
         assert config.worker.container.network == "none"
@@ -29,7 +29,6 @@ def test_full_arm_has_all_tools_context_and_recall():
     assert config.context.truncation.enabled is True
     assert config.context.summary.enabled is True
     assert config.context.recall.enabled is True
-    assert config.security.path_guard.enabled is True
     assert "Context recall:" in config.agent.prompt
 
 
@@ -49,13 +48,6 @@ def test_bash_only_arm_exposes_only_bash():
     assert config.tools.Read.enabled is False
     assert config.tools.Write.enabled is False
     assert "Use the Bash tool for everything" in config.agent.prompt
-
-
-def test_guard_off_arm_disables_path_guard_only():
-    config = _load("guard-off")
-
-    assert config.security.path_guard.enabled is False
-    assert config.security.kernel_sandbox.enabled is True
 
 
 def test_arm_builds_worker_agent_with_expected_tools(monkeypatch):

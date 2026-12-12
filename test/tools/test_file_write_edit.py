@@ -6,7 +6,6 @@ import threading
 
 import pytest
 
-from agents.fs import SandboxMode, build_policy
 from agents.tools.builtin import EditTool, ReadTool, WriteTool
 from agents.tools.response import ToolStatus
 
@@ -22,18 +21,14 @@ def sandbox(tmp_path):
     return ws, outside
 
 
-def _policy(ws):
-    return build_policy(SandboxMode.WORKSPACE_WRITE, str(ws))
-
-
 def _write(ws, path, content):
-    return WriteTool(project_root=str(ws), policy=_policy(ws)).run(
+    return WriteTool(project_root=str(ws)).run(
         {"path": path, "content": content}
     )
 
 
 def _edit(ws, path, old, new):
-    return EditTool(project_root=str(ws), policy=_policy(ws)).run(
+    return EditTool(project_root=str(ws)).run(
         {"path": path, "old_string": old, "new_string": new}
     )
 
@@ -73,7 +68,7 @@ def test_write_ignores_mtime_parameter(sandbox):
     ws, _ = sandbox
     (ws / "a.txt").write_bytes(b"old")
 
-    resp = WriteTool(project_root=str(ws), policy=_policy(ws)).run(
+    resp = WriteTool(project_root=str(ws)).run(
         {"path": "a.txt", "content": "new", "file_mtime_ms": 1}
     )
 
@@ -132,7 +127,7 @@ def test_concurrent_writes_do_not_interleave(sandbox):
     errors = []
 
     def worker(ch):
-        tool = WriteTool(project_root=str(ws), policy=_policy(ws))
+        tool = WriteTool(project_root=str(ws))
         for _ in range(15):
             resp = tool.run({"path": "a.txt", "content": payloads[ch]})
             if resp.status is not ToolStatus.SUCCESS:
@@ -158,7 +153,7 @@ def test_read_never_sees_partial_write(sandbox):
     stop = threading.Event()
 
     def reader():
-        tool = ReadTool(project_root=str(ws), policy=_policy(ws))
+        tool = ReadTool(project_root=str(ws))
         while not stop.is_set():
             resp = tool.run({"path": "a.txt"})
             if resp.status is not ToolStatus.SUCCESS:
@@ -168,7 +163,7 @@ def test_read_never_sees_partial_write(sandbox):
                 bad_reads.append(len(resp.data["content"]))
 
     def writer():
-        tool = WriteTool(project_root=str(ws), policy=_policy(ws))
+        tool = WriteTool(project_root=str(ws))
         for _ in range(20):
             resp = tool.run({"path": "a.txt", "content": complete})
             if resp.status is not ToolStatus.SUCCESS:
@@ -182,18 +177,6 @@ def test_read_never_sees_partial_write(sandbox):
 
     assert errors == []
     assert bad_reads == []
-
-
-# ---------------- 授权不回归 ----------------
-
-def test_write_outside_denied(sandbox):
-    ws, outside = sandbox
-
-    resp = _write(ws, str(outside / "x.txt"), "hi")
-
-    assert resp.status is ToolStatus.ERROR
-    assert resp.error_info["code"] == "ACCESS_DENIED"
-    assert not (outside / "x.txt").exists()
 
 
 # ---------------- 编辑工具的保真 ----------------
@@ -275,12 +258,12 @@ def test_edit_and_write_do_not_interleave(sandbox):
     (ws / "a.txt").write_bytes(b"x" * 100)
 
     def writer():
-        tool = WriteTool(project_root=str(ws), policy=_policy(ws))
+        tool = WriteTool(project_root=str(ws))
         for _ in range(15):
             tool.run({"path": "a.txt", "content": "W" * 20000})
 
     def editor():
-        tool = EditTool(project_root=str(ws), policy=_policy(ws))
+        tool = EditTool(project_root=str(ws))
         for _ in range(15):
             tool.run({"path": "a.txt", "old_string": "W" * 20000, "new_string": "E" * 20000})
 

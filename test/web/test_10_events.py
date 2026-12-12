@@ -5,22 +5,15 @@ import time
 import httpx
 import pytest
 
-from agents.core.mode import ModeGuard
 from agents.core.streaming import StreamEvent, StreamEventType
-from agents.web.app import create_app
 from agents.web.events import EventLog
 from agents.web.session import BindConfig, WebSession
 from test_03_chat import live_server, parse_sse
 
 
 class ScriptedAgent:
-    def __init__(self, script, guard=None):
+    def __init__(self, script):
         self._script = script
-        self.guard = guard or ModeGuard()
-
-    @property
-    def mode_guard(self):
-        return self.guard
 
     def finalize_trace(self):
         pass
