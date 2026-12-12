@@ -1,4 +1,6 @@
 """08 审批：ASK 进入选择卡片，once/always/deny 与 grant 落库。"""
+from pathlib import Path
+
 import pytest
 
 from agents.security import SecurityState
@@ -103,3 +105,14 @@ def test_missing_or_broken_ask_tool_fails_closed(outside):
             raise RuntimeError("boom")
 
     assert WebApprovalHandler(state, Boom()).request("read", str(outside), "Read") is False
+
+
+def test_approval_card_template_marks_approval_source():
+    html = (
+        Path(__file__).resolve().parents[2]
+        / "agents" / "web" / "static" / "index.html"
+    ).read_text(encoding="utf-8")
+
+    assert "event.source === 'approval'" in html
+    assert "权限审批" in html
+    assert ".event.choice.approval" in html

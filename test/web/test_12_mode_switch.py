@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from agents.core.app_config import Config
 from agents.web.session import BindConfig, WebSession
 from test_06_sessions import Builder, current_state, make_client, select, send, sessions_of
 
@@ -88,3 +89,24 @@ def root(tmp_path):
     (base / "proj").mkdir(parents=True)
     (base / "other").mkdir()
     return base
+
+
+def test_configured_plan_mode_survives_restart_for_history(root):
+    config = Config(trace={"enabled": False}, security={"mode": "plan"})
+    session = WebSession(root, BindConfig(), agent_builder=Builder(), config=config)
+    client = make_client(session)
+    select(client)
+    send(client, session, "A")
+    session_id = sessions_of(current_state(client))[0]["id"]
+    session.shutdown()
+
+    restarted = WebSession(root, BindConfig(), agent_builder=Builder(), config=config)
+    client2 = make_client(restarted)
+    select(client2)
+    resp = client2.post(
+        "/api/sessions/open", json={"workspace": "proj", "session_id": session_id}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["mode"] == "plan"
+    assert restarted.security_state.preset == "plan"

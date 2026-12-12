@@ -65,6 +65,7 @@ class SessionRecord:
     """工作区下的一段对话；session_id 为空表示尚未落盘的草稿。"""
 
     workspace: Path
+    security: SecurityState
     session_id: Optional[str] = None
     title: str = "新会话"
     created_at: datetime = field(default_factory=datetime.now)
@@ -73,8 +74,6 @@ class SessionRecord:
     events: EventLog = field(default_factory=EventLog)
     agent: Any = None
     unopenable: bool = False
-    # 运行态：只在本次进程内有效，不写盘。
-    security: SecurityState = field(default_factory=SecurityState)
 
     @property
     def is_draft(self) -> bool:
@@ -241,12 +240,12 @@ class WebSession:
                 for meta in self._store.list_sessions(label)
             ]
 
-    @staticmethod
-    def _record_from_meta(workspace: Path, meta: dict) -> SessionRecord:
+    def _record_from_meta(self, workspace: Path, meta: dict) -> SessionRecord:
         created = _parse_datetime(meta.get("created_at"))
         updated = _parse_datetime(meta.get("updated_at")) or created
         return SessionRecord(
             workspace=workspace,
+            security=SecurityState(self.config.security.mode),
             session_id=str(meta.get("id") or ""),
             title=str(meta.get("title") or "新会话"),
             created_at=created or datetime.now(),
