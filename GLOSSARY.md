@@ -284,27 +284,51 @@ web 侧安全收成一层应用层判定加一个内核围栏：每个会话唯�
 
 避免使用：原子替换、安全写入。
 
-## 实验平台
+## AgentLab（实验平台）
 
-MyCode 之外的编排系统：负责数据集、实验/臂、任务队列、并发、判分与汇总；MyCode 只作为 worker 执行单实例任务。本地不保留数据集加载、批量并发、续跑、判分与汇总代码。
+MyCode 之外的编排系统，AgentLab 是它的名字：负责数据集、实验/臂、任务队列、并发、判分调度与汇总；MyCode 只作为 worker 执行单实例任务。本地不保留数据集加载、批量并发、续跑、判分与汇总代码。
 
 避免使用：评测框架（会与已删除的本地 harness 混淆）、调度器（过泛）。
 
 ## worker
 
-MyCode 的无状态执行单元：从实验平台的任务队列领取单实例任务，在容器里运行工具、提取补丁，返回单实例结果；不持有本地实验记录、会话或续跑状态。一个 worker 进程固定一份统一配置。
+MyCode 的无状态执行单元：从 AgentLab 的任务队列领取单实例任务，按任务类型交给执行器，在容器里运行工具或调用官方 harness，返回单实例结果；不持有本地实验记录、会话或续跑状态。一个 worker 进程固定一份本地 worker 配置，进程内一次只执行一个任务。
 
-避免使用：agent runner、执行器（过泛）。
+避免使用：agent runner。
+
+## worker 配置
+
+worker 启动时本地加载的配置：平台连接、`worker_id`、执行器开关、容器参数与任务超时；不含 agent 行为。实现载体是 `worker/config.py`。
+
+避免使用：运行配置（过泛）。
+
+## agent 配置（智能体配置）
+
+定义 agent 行为的配置：模型、提示词、工具、上下文开关、trace/security 等；由 AgentLab 配置库按唯一编号（`agent_config_id`）维护。本轮不查库，worker 启动时用 `--agent-config` 本地加载一份统一 `Config`，任务里的编号只回显。
+
+避免使用：智能体参数、模型配置（指代整个 agent 行为时）。
+
+## 心跳
+
+worker 执行任务期间周期性调用 `POST /api/tasks/{id}/heartbeat` 续租；本轮只续租，不携带进度，也不因取消或租约失效中断正在跑的任务。
+
+避免使用：进度上报（本轮不做）。
+
+## 执行器（executor）
+
+worker 内按任务类型分派的执行单元，实现载体是 `worker/executors/`：`swebench_generate` 在容器里生成补丁，`swebench_judge` 调用官方 harness 判分，`safety` 目前只留占位。一个 worker 进程可启用多个执行器，claim 时上报自己支持的执行器类型。
+
+避免使用：工具（会与 Agent 的工具混淆）、job runner。
 
 ## 任务
 
-平台下发给 worker 的单实例工作项，载荷是完整 SWE-bench 实例记录；粒度为单个 `instance_id`。worker 完成后返回一条单实例结果。
+AgentLab 下发给 worker 的单实例工作项，由 `agent_config_id`、执行器类型（`swebench_generate` / `swebench_judge`）与载荷组成；生成任务的载荷是完整 SWE-bench 实例记录，判分任务的载荷在此基础上带 `model_patch`。粒度为单个 `instance_id`。
 
 避免使用：job、批次（指代单实例时）。
 
 ## 结果
 
-worker 返回给平台的单实例记录：`model_patch`、状态/错误、步数与 token/usage、`diagnostics` 与 `context_usage`；平台据此判分与汇总。不包含 `resolved`、`experiment`、`arm` 等平台字段。
+worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`、`model_patch`、状态/错误、步数与 token/usage、`diagnostics` 与 `context_usage`，不含 `resolved`；判分结果含 `agent_config_id`、`resolved`、`FAIL_TO_PASS` / `PASS_TO_PASS` 摘要与日志、报告路径。两类结果都不带 `experiment`、`arm` 等平台字段；平台据此汇总。
 
 避免使用：预测（指代包含诊断的完整结果时）、报告。
 
