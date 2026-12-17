@@ -8,10 +8,10 @@ ARMS = Path("configs/arms")
 
 
 def _load(name):
-    return load_config(ARMS / f"{name}.yaml", role="worker")
+    return load_config(ARMS / f"{name}.yaml")
 
 
-def test_all_arms_load_as_worker_config():
+def test_all_arms_load():
     for name in ("full", "naive", "bash-only"):
         config = _load(name)
         assert config.agent.max_steps == 50

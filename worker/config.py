@@ -103,7 +103,7 @@ def load_worker_config(path: str | Path) -> WorkerConfig:
 
 
 def load_agent_config(path: str | Path) -> Config:
-    config = load_config(path, role="worker")
+    config = load_config(path)
     if config.trace.enabled:
         raise ConfigError("agent 配置必须关闭 trace")
     return config

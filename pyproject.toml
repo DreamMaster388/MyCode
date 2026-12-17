@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mycode"
 version = "0.1.0"
-description = "运行在本地浏览器中的编码智能体"
+description = "编码智能体核心实现"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -26,9 +26,6 @@ dev = [
 
 [tool.setuptools.packages.find]
 include = ["agents*", "eval*", "worker*"]
-
-[tool.setuptools.package-data]
-"agents.web" = ["static/*", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

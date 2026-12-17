@@ -45,8 +45,6 @@ tools:
     enabled: true
   Glob:
     enabled: true
-  AskUser:
-    enabled: false
 
 context:
   window: 128000
@@ -67,8 +65,3 @@ trace:
   dir: memory/traces
   sanitize: true
   html_include_raw_response: false
-
-web:
-  host: 127.0.0.1
-  port: 8000
-
