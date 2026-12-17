@@ -200,7 +200,7 @@ python -m worker.mock_agent_lab.acceptance
 
 ```bash
 # 1. 安装依赖
-pip install -r requirements.txt
+pip install -e .
 
 # 2. 配置模型
 cp .env.example .env
@@ -256,7 +256,7 @@ MyCode/
 ├── eval/                   # 单实例容器执行、容器工具与补丁提取
 ├── worker/                 # 无状态 worker、执行器与 mock AgentLab
 ├── test/                   # pytest 单元与集成测试
-└── requirements.txt
+└── pyproject.toml          # 依赖、开发工具与 pytest 配置
 ```
 
 ---
@@ -264,11 +264,11 @@ MyCode/
 ## 测试
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest test/
+python -m pip install -e ".[dev]"
+python -m pytest
 ```
 
-CI 由 GitHub Actions 运行在 `.github/workflows/ci.yml`：在 `master`、`develop` 的 push 和所有 PR 上安装 `requirements-dev.txt` 与 `ripgrep`、`bubblewrap`，执行全量 `pytest`。
+CI 由 GitHub Actions 运行在 `.github/workflows/ci.yml`：在 `master`、`develop` 的 push 和所有 PR 上执行 `pip install -e ".[dev]"`，安装 `ripgrep`、`bubblewrap`，执行全量 `pytest`。
 
 当前测试覆盖：
 
@@ -346,7 +346,7 @@ CI 由 GitHub Actions 运行在 `.github/workflows/ci.yml`：在 `master`、`dev
 | `agents/tools/builtin/file_tools.py` | Read/Write/Edit 接入路径解析、读写判定与审批；写入为直接覆盖 + 路径串行化，保 BOM 与换行风格 |
 | `agents/skill/loader.py` | 改为技能命令加载器：按 frontmatter `name` 扫描、按需读取正文、每次调用重扫，处理同名与坏文件 |
 | `main.py` | Web 服务入口：加载配置、启动 WebSession 与页面服务 |
-| `requirements.txt` | 调整依赖下限，移除 `tiktoken`，补充 `PyYAML`，测试/评测依赖标注为可选 |
+| `pyproject.toml` | 统一管理运行时依赖、`dev` 开发工具与 pytest 配置，取代原有 requirements 文件 |
 | `.gitignore` | 增加运行日志、评测产物、`.opencode/`、临时文件等忽略项 |
 
 ---

@@ -1,5 +1,0 @@
-# 开发与 CI 依赖：运行时依赖 + 测试工具
--r requirements.txt
-
-pytest>=9.0
-httpx>=0.28
