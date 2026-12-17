@@ -1,0 +1,18 @@
+task: 同时读取 a.txt 和 b.txt。
+files:
+  workspace/a.txt: |
+    alpha
+  workspace/b.txt: |
+    beta
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"a.txt"}'
+        - id: call-2
+          name: Read
+          arguments: '{"path":"b.txt"}'
+    - content: 两个文件都读完了。
+

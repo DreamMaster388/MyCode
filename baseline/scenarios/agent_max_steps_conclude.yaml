@@ -1,0 +1,12 @@
+task: 用一步完成工具调用，然后由步数上限收尾。
+agent:
+  max_steps: 1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf hi"}'
+    - content: 步数已用尽，这是结论。
+

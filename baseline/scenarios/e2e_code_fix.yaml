@@ -1,0 +1,31 @@
+task: 把 app/answer.txt 修正为 right，并用 check.sh 验证。
+files:
+  workspace/app/answer.txt: |
+    wrong
+  workspace/check.sh: |
+    test "$(cat app/answer.txt)" = "right"
+    printf 'ok\n'
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Glob
+          arguments: '{"pattern":"**/*.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Read
+          arguments: '{"path":"app/answer.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-3
+          name: Edit
+          arguments: '{"path":"app/answer.txt","old_string":"wrong","new_string":"right"}'
+    - content: ""
+      tool_calls:
+        - id: call-4
+          name: Bash
+          arguments: '{"command":"bash check.sh","description":"verify"}'
+    - content: 已修正并验证。
+

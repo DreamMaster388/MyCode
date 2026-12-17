@@ -1,4 +1,4 @@
-"""流式事件：CodeAgent 与 Web 会话之间的事件契约。"""
+"""流式事件：CodeAgent 与调用方之间的事件契约。"""
 
 import time
 from dataclasses import dataclass

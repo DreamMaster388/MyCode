@@ -11,65 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .defaults import DEFAULT_SYSTEM_PROMPT
 
-DEFAULT_CONFIG_TEMPLATE = """\
-# MyCode 配置。敏感项（如 LLM API key）只从环境变量读取，不要写在这里。
-llm:
-  # api_key 从 LLM_API_KEY 环境变量读取
-  model: deepseek-chat
-  base_url: https://api.deepseek.com
-  temperature: 0.7
-  max_tokens: null
-  timeout: 60
-  retry:
-    max_retries: 3
-    base_delay: 1.0
-    max_delay: 60.0
-    backoff_factor: 2.0
-    jitter: true
-
-agent:
-  max_steps: 25
-  max_run_tokens: 0
-  # 完整 system prompt
-  prompt: |
-    __DEFAULT_PROMPT__
-
-tools:
-  Read: {enabled: true}
-  Write: {enabled: true}
-  Edit: {enabled: true}
-  Bash: {enabled: true}
-  Grep: {enabled: true}
-  Glob: {enabled: true}
-  AskUser: {enabled: true}
-
-security:
-  mode: build
-  path_guard: {enabled: true}
-  kernel_sandbox: {enabled: true, backend: auto}
-
-context:
-  window: 128000
-  compression_threshold: 0.8
-  truncation: {enabled: false, threshold: 2000, head_chars: 1500, tail_chars: 500}
-  summary: {enabled: false, keep_rounds: 10}
-  recall: {enabled: false}
-
-trace:
-  enabled: true
-  dir: memory/traces
-  sanitize: true
-  html_include_raw_response: false
-
-web:
-  host: 127.0.0.1
-  port: 8000
-
-worker:
-  container: {network: none, pull_timeout: 7200, workdir: /testbed}
-  task_timeout: 3600
-"""
-
 
 class ConfigError(ValueError):
     """配置无法加载或校验失败。"""
@@ -113,9 +54,6 @@ class ToolsSettings(_ConfigModel):
     Bash: ToolSettings = Field(default_factory=ToolSettings)
     Grep: ToolSettings = Field(default_factory=ToolSettings)
     Glob: ToolSettings = Field(default_factory=ToolSettings)
-    AskUser: ToolSettings = Field(
-        default_factory=lambda: ToolSettings(enabled=False)
-    )
 
 
 class TruncationSettings(_ConfigModel):
@@ -172,11 +110,6 @@ class TraceSettings(_ConfigModel):
     html_include_raw_response: bool = False
 
 
-class WebSettings(_ConfigModel):
-    host: Literal["127.0.0.1"] = "127.0.0.1"
-    port: int = Field(8000, ge=1, le=65535)
-
-
 class ContainerSettings(_ConfigModel):
     network: str = Field("none", min_length=1)
     pull_timeout: int = Field(7200, gt=0)
@@ -195,25 +128,14 @@ class Config(_ConfigModel):
     context: ContextSettings = Field(default_factory=ContextSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     trace: TraceSettings = Field(default_factory=TraceSettings)
-    web: WebSettings = Field(default_factory=WebSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
 
 
-def load_config(
-    path: str | Path,
-    *,
-    role: Literal["web", "worker"],
-) -> Config:
-    """加载一份 YAML；Web 缺失时生成默认文件，worker 缺失时报错。"""
-    if role not in ("web", "worker"):
-        raise ConfigError(f"未知入口: {role!r}")
-
+def load_config(path: str | Path) -> Config:
+    """加载一份已存在的 YAML 配置。"""
     config_path = Path(path)
     if not config_path.exists():
-        if role == "web":
-            write_default_config(config_path)
-        else:
-            raise ConfigError(f"worker 配置不存在: {config_path}")
+        raise ConfigError(f"配置文件不存在: {config_path}")
 
     try:
         raw_text = config_path.read_text(encoding="utf-8")
@@ -234,20 +156,6 @@ def load_config(
         return Config.model_validate(raw)
     except ValidationError as exc:
         raise ConfigError(_format_validation_error(exc)) from exc
-
-
-def write_default_config(path: str | Path) -> None:
-    """写入带注释的默认配置；文件已存在时不覆盖。"""
-    config_path = Path(path)
-    if config_path.exists():
-        return
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    prompt = "\n".join(
-        "    " + line if line else ""
-        for line in DEFAULT_SYSTEM_PROMPT.splitlines()
-    )
-    text = DEFAULT_CONFIG_TEMPLATE.replace("    __DEFAULT_PROMPT__", prompt)
-    config_path.write_text(text, encoding="utf-8")
 
 
 def api_key_from_env(env: Optional[Mapping[str, str]] = None) -> str:
@@ -272,5 +180,4 @@ __all__ = [
     "ConfigError",
     "api_key_from_env",
     "load_config",
-    "write_default_config",
 ]

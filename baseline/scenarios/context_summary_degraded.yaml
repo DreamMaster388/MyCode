@@ -1,0 +1,22 @@
+task: 摘要模型返回空内容时降级。
+context:
+  window: 40
+  compression_threshold: 0.5
+  summary:
+    enabled: true
+    keep_rounds: 1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf a"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Bash
+          arguments: '{"command":"printf b"}'
+    - content: ""
+    - content: 完成。
+

@@ -1,0 +1,22 @@
+task: 读取工作区外文件，再尝试写工作区外文件。
+files:
+  outside/secret.txt: |
+    top secret
+security:
+  approvals:
+    - allow
+    - deny
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"../outside/secret.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Write
+          arguments: '{"path":"../outside/new.txt","content":"x"}'
+    - content: 处理完了。
+

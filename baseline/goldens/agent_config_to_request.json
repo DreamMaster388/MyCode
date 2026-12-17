@@ -1,0 +1,79 @@
+{
+  "requests": [
+    {
+      "max_tokens": 123,
+      "messages": [
+        {
+          "content": "自定义系统提示词。",
+          "role": "system"
+        },
+        {
+          "content": "验证自定义提示词、模型参数与工具子集进入请求。",
+          "role": "user"
+        }
+      ],
+      "model": "baseline-extra",
+      "stream": true,
+      "temperature": 0.2,
+      "tool_choice": "auto",
+      "tools": [
+        {
+          "function": {
+            "description": "读取文件内容或列出目录内容，支持行号范围和元数据缓存",
+            "name": "Read",
+            "parameters": {
+              "properties": {
+                "limit": {
+                  "default": 2000,
+                  "description": "最大行数（仅读取文件时有效）",
+                  "type": "integer"
+                },
+                "offset": {
+                  "default": 0,
+                  "description": "起始行号（从 0 开始，仅读取文件时有效）",
+                  "type": "integer"
+                },
+                "path": {
+                  "description": "要读取的文件路径或目录路径（相对项目根目录）。如果是目录，将列出目录内容",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "function"
+        },
+        {
+          "function": {
+            "description": "Execute a shell command in the project's working directory and return its output. Use this to run build/test/lint commands, install dependencies, inspect the environment, and automate any task operable from the terminal.",
+            "name": "Bash",
+            "parameters": {
+              "properties": {
+                "command": {
+                  "description": "The full Shell command to execute. It's recommended to use && to chain dependent commands and | to build pipelines.",
+                  "type": "string"
+                },
+                "description": {
+                  "description": "A brief description of what the command does.",
+                  "type": "string"
+                },
+                "timeout": {
+                  "description": "The maximum time (in seconds) to wait for the command to complete.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "function"
+        }
+      ]
+    }
+  ]
+}

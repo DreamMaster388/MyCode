@@ -1,0 +1,18 @@
+task: 通过工作区内的符号链接读取外部文件。
+files:
+  outside/secret.txt: |
+    outside secret
+links:
+  workspace/link: outside
+security:
+  approvals:
+    - deny
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"link/secret.txt"}'
+    - content: 读不到。
+

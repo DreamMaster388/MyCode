@@ -1,4 +1,4 @@
-"""会话级安全状态：preset + 读/写 grant，派生唯一策略。"""
+"""安全状态：preset + 读/写 grant，派生唯一策略。"""
 from __future__ import annotations
 
 import os
@@ -21,7 +21,7 @@ def _real(path: str) -> str:
 
 @dataclass
 class SecurityState:
-    """每个会话唯一的安全状态；页面、工具、审批都读这一份。"""
+    """一份安全状态；工具与审批都读这一份。"""
 
     preset: str = "build"
     read_grants: set[str] = field(default_factory=set)

@@ -1,0 +1,17 @@
+task: 找出所有 txt 文件。
+files:
+  workspace/a.txt: |
+    a
+  workspace/sub/b.py: |
+    b
+  workspace/sub/c.txt: |
+    c
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Glob
+          arguments: '{"pattern":"**/*.txt"}'
+    - content: 找到了。
+

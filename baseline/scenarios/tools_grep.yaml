@@ -1,0 +1,20 @@
+task: 搜索 needle，并再搜索一次不存在的词。
+files:
+  workspace/src/a.txt: |
+    needle here
+  workspace/src/b.txt: |
+    nothing
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Grep
+          arguments: '{"pattern":"needle","path":"."}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Grep
+          arguments: '{"pattern":"absent","path":"."}'
+    - content: 搜索完了。
+

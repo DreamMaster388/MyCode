@@ -1,0 +1,20 @@
+task: 关闭 path_guard 后读写外部文件。
+files:
+  outside/secret.txt: |
+    top secret
+security:
+  path_guard: false
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"../outside/secret.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Write
+          arguments: '{"path":"../outside/new.txt","content":"x"}'
+    - content: 完成。
+

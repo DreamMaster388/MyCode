@@ -1,0 +1,26 @@
+task: 读取长文件后召回被裁剪的片段。
+files:
+  workspace/long.txt: |
+    01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+context:
+  truncation:
+    enabled: true
+    threshold: 100
+    head_chars: 40
+    tail_chars: 30
+  recall:
+    enabled: true
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"long.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Recall
+          arguments: '{"id":2,"offset":90,"length":20}'
+    - content: 召回完了。
+

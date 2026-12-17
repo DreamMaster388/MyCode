@@ -1,0 +1,12 @@
+task: 读取 a.txt 并告诉用户内容。
+files:
+  workspace/a.txt: |
+    hello baseline
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"a.txt"}'
+    - content: 文件里是 hello baseline。

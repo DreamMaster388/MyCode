@@ -1,0 +1,14 @@
+task: 验证自定义提示词、模型参数与工具子集进入请求。
+agent:
+  prompt: 自定义系统提示词。
+  max_steps: 3
+llm:
+  model: baseline-extra
+  temperature: 0.2
+  max_tokens: 123
+  responses:
+    - content: 完成。
+tools:
+  - Read
+  - Bash
+

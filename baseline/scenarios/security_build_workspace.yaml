@@ -1,0 +1,18 @@
+task: 在 build 模式下读写工作区文件。
+files:
+  workspace/a.txt: |
+    v1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"a.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Write
+          arguments: '{"path":"a.txt","content":"v2\n"}'
+    - content: 完成。
+

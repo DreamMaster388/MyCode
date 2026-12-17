@@ -1,0 +1,25 @@
+task: 摘要开启但未达到阈值，不应触发摘要。
+context:
+  window: 100000
+  compression_threshold: 0.8
+  summary:
+    enabled: true
+    keep_rounds: 1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf a"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Bash
+          arguments: '{"command":"printf b"}'
+      usage:
+        prompt_tokens: 100
+        completion_tokens: 10
+        total_tokens: 110
+    - content: 完成。
+

@@ -1,0 +1,15 @@
+task: 先成功执行一条命令，再执行一条失败命令。
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf hello","description":"print"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Bash
+          arguments: '{"command":"printf boom >&2; exit 3","description":"fail"}'
+    - content: 执行完了。
+

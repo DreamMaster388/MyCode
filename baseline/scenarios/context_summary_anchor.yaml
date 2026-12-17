@@ -1,0 +1,28 @@
+task: 通过真实 token 锚点触发摘要。
+context:
+  window: 1000
+  compression_threshold: 0.8
+  summary:
+    enabled: true
+    keep_rounds: 1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf a"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Bash
+          arguments: '{"command":"printf b"}'
+      usage:
+        prompt_tokens: 900
+        completion_tokens: 10
+        total_tokens: 910
+    - content: |
+        ## 当前任务
+        - 锚点摘要 [id=0]
+    - content: 完成。
+
