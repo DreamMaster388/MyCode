@@ -264,8 +264,11 @@ MyCode/
 ## 测试
 
 ```bash
+python -m pip install -r requirements-dev.txt
 python -m pytest test/
 ```
+
+CI 由 GitHub Actions 运行在 `.github/workflows/ci.yml`：在 `master`、`develop` 的 push 和所有 PR 上安装 `requirements-dev.txt` 与 `ripgrep`、`bubblewrap`，执行全量 `pytest`。
 
 当前测试覆盖：
 
