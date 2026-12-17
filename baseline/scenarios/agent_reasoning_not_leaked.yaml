@@ -1,0 +1,14 @@
+task: 带思考过程读取文件。
+files:
+  workspace/a.txt: |
+    alpha
+llm:
+  responses:
+    - content: ""
+      reasoning: 先读文件再回答。
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"a.txt"}'
+    - content: 完成。
+

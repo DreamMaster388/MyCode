@@ -1,0 +1,16 @@
+task: 调用参数格式错误和未注册的工具。
+files:
+  workspace/a.txt: |
+    alpha
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-bad-json
+          name: Read
+          arguments: '{bad'
+        - id: call-missing
+          name: MissingTool
+          arguments: '{}'
+    - content: 收到两个错误。
+

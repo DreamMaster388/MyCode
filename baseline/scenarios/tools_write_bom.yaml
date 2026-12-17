@@ -1,0 +1,17 @@
+task: 覆盖带 BOM 的 note.txt 并读回。
+files:
+  workspace/note.txt: "\uFEFFold\n"
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Write
+          arguments: '{"path":"note.txt","content":"new\n"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Read
+          arguments: '{"path":"note.txt"}'
+    - content: 写完了。
+

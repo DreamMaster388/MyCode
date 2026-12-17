@@ -1,0 +1,23 @@
+task: 使用授权目录读写外部文件。
+files:
+  outside/secret.txt: |
+    granted
+security:
+  read_grants:
+    - outside
+  write_grants:
+    - outside
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"../outside/secret.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Write
+          arguments: '{"path":"../outside/new.txt","content":"x"}'
+    - content: 完成。
+

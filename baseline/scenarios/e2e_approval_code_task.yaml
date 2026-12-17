@@ -1,0 +1,31 @@
+task: 读取外部参考文件，修改 app/note.txt，然后运行检查。
+files:
+  outside/reference.txt: |
+    new
+  workspace/app/note.txt: |
+    old
+  workspace/check.sh: |
+    test "$(cat app/note.txt)" = "new"
+    printf 'ok\n'
+security:
+  approvals:
+    - allow
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"../outside/reference.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Edit
+          arguments: '{"path":"app/note.txt","old_string":"old","new_string":"new"}'
+    - content: ""
+      tool_calls:
+        - id: call-3
+          name: Bash
+          arguments: '{"command":"bash check.sh","description":"verify"}'
+    - content: 完成。
+

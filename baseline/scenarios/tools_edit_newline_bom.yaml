@@ -1,0 +1,17 @@
+task: 编辑带 BOM 和 CRLF 换行的 crlf.txt 并读回。
+files:
+  workspace/crlf.txt: "\uFEFFa\r\nb\r\n"
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Edit
+          arguments: '{"path":"crlf.txt","old_string":"a\nb","new_string":"a\nc"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Read
+          arguments: '{"path":"crlf.txt"}'
+    - content: 编辑完了。
+

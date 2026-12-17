@@ -1,0 +1,17 @@
+task: 在很小的 token 预算下调用工具并收尾。
+agent:
+  max_steps: 5
+  max_run_tokens: 10
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf hi"}'
+      usage:
+        prompt_tokens: 4
+        completion_tokens: 7
+        total_tokens: 11
+    - content: 预算已用尽，这是结论。
+

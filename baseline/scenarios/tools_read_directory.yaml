@@ -1,0 +1,15 @@
+task: 列出工作区目录内容。
+files:
+  workspace/a.txt: |
+    alpha
+  workspace/sub/b.txt: |
+    beta
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"."}'
+    - content: 列完了。
+

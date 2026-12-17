@@ -1,0 +1,17 @@
+task: 读取 numbers.txt 的中间两行。
+files:
+  workspace/numbers.txt: |
+    one
+    two
+    three
+    four
+    five
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"numbers.txt","offset":1,"limit":2}'
+    - content: 读到了。
+

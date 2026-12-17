@@ -1,0 +1,33 @@
+task: 读取长文件，召回中段，再确认答案文件。
+files:
+  workspace/long.txt: |
+    01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+  workspace/answer.txt: |
+    alpha
+context:
+  truncation:
+    enabled: true
+    threshold: 100
+    head_chars: 40
+    tail_chars: 30
+  recall:
+    enabled: true
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"long.txt"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Recall
+          arguments: '{"id":2,"offset":90,"length":20}'
+    - content: ""
+      tool_calls:
+        - id: call-3
+          name: Read
+          arguments: '{"path":"answer.txt"}'
+    - content: 完成。
+

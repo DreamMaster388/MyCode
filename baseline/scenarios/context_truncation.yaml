@@ -1,0 +1,19 @@
+task: 读取 long.txt。
+files:
+  workspace/long.txt: |
+    01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+context:
+  truncation:
+    enabled: true
+    threshold: 100
+    head_chars: 40
+    tail_chars: 30
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Read
+          arguments: '{"path":"long.txt"}'
+    - content: 读完了。
+

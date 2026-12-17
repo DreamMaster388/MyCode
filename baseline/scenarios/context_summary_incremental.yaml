@@ -1,0 +1,32 @@
+task: 触发一次普通摘要后再次触发增量摘要。
+context:
+  window: 40
+  compression_threshold: 0.5
+  summary:
+    enabled: true
+    keep_rounds: 1
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Bash
+          arguments: '{"command":"printf a"}'
+    - content: ""
+      tool_calls:
+        - id: call-2
+          name: Bash
+          arguments: '{"command":"printf b"}'
+    - content: |
+        ## 当前任务
+        - 第一次摘要 [id=0]
+    - content: ""
+      tool_calls:
+        - id: call-3
+          name: Bash
+          arguments: '{"command":"printf c"}'
+    - content: |
+        ## 当前任务
+        - 第二次增量摘要 [id=0]
+    - content: 完成。
+

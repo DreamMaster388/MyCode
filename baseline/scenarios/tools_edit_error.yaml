@@ -1,0 +1,14 @@
+task: 用不唯一的 old_string 编辑 dup.txt。
+files:
+  workspace/dup.txt: |
+    x
+    x
+llm:
+  responses:
+    - content: ""
+      tool_calls:
+        - id: call-1
+          name: Edit
+          arguments: '{"path":"dup.txt","old_string":"x","new_string":"y"}'
+    - content: 编辑失败。
+
