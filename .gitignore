@@ -1,0 +1,41 @@
+# ── Secrets / environment ──
+.env
+**/.env
+.env.*
+!.env.example
+
+# ── Python caches / build ──
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+
+# ── Framework runtime artifacts ──
+memory/
+tool-output/
+traces/
+*.bak
+.backups/
+
+# ── Editors / OS ──
+.idea/
+.vscode/
+.DS_Store
+
+log/
+logs/
+
+.opencode/
+
+# ── Eval harness artifacts ──
+eval/results/
+eval/ablations/
+repo.bundle
+
+temp.py

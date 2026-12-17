@@ -1,0 +1,28 @@
+# worker 本地配置：平台连接、执行器、容器与超时。
+# agent 行为来自 --agent-config 指定的另一份 YAML。
+
+platform:
+  base_url: http://127.0.0.1:8765
+  # worker_id 缺省为 hostname-pid；需要固定身份时再填
+  request_timeout: 40
+  claim_poll_timeout: 30
+  poll_interval: 1
+  heartbeat_interval: 10
+
+executors:
+  swebench_generate:
+    enabled: true
+  swebench_judge:
+    enabled: true
+    # 缺省依次尝试 SWEBENCH_PYTHON、swebench conda 环境
+    swebench_python: null
+    report_dir: memory/worker/judge
+  safety:
+    enabled: false
+
+container:
+  network: none
+  pull_timeout: 7200
+  workdir: /testbed
+
+task_timeout: 3600
