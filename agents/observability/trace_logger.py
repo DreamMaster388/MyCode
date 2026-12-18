@@ -6,11 +6,12 @@
 """
 
 import json
-import uuid
 import re
+import uuid
 from datetime import datetime
-from typing import Dict, Any, Optional, List
 from pathlib import Path
+from typing import Any
+
 
 class TraceLogger:
     """双格式 Trace Logger
@@ -29,10 +30,10 @@ class TraceLogger:
     """
 
     def __init__(
-            self,
-            output_dir: str = "memory/traces",
-            sanitize: bool = True,
-            html_include_raw_response: bool = False
+        self,
+        output_dir: str = "memory/traces",
+        sanitize: bool = True,
+        html_include_raw_response: bool = False,
     ):
         """初始化 TraceLogger
 
@@ -49,7 +50,7 @@ class TraceLogger:
         self.session_id = self._generate_session_id()
 
         # 事件缓存（用于生成统计和最终 HTML）
-        self._events: List[Dict] = []
+        self._events: list[dict] = []
 
         # 确保目录存在
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -58,13 +59,13 @@ class TraceLogger:
         self.jsonl_path = self.output_dir / f"trace-{self.session_id}.jsonl"
 
         # 打开 JSONL 文件（流式写入）
-        self.jsonl_file = open(self.jsonl_path, 'w', encoding='utf-8')
+        self.jsonl_file = open(self.jsonl_path, "w", encoding="utf-8")
 
         # HTML 文件路径
         self.html_path = self.output_dir / f"trace-{self.session_id}.html"
 
         # 打开 HTML 文件（增量写入）
-        self.html_file = open(self.html_path, 'w', encoding='utf-8')
+        self.html_file = open(self.html_path, "w", encoding="utf-8")
 
         # 写入 HTML 头部
         self._write_html_header()
@@ -79,12 +80,7 @@ class TraceLogger:
         random_suffix = uuid.uuid4().hex[:4]
         return f"s-{timestamp}-{random_suffix}"
 
-    def log_event(
-            self,
-            event: str,
-            payload: Dict[str, Any],
-            step: Optional[int] = None
-    ):
+    def log_event(self, event: str, payload: dict[str, Any], step: int | None = None):
         """记录事件
 
         Args:
@@ -99,7 +95,7 @@ class TraceLogger:
             "session_id": self.session_id,
             "step": step,
             "event": event,
-            "payload": payload
+            "payload": payload,
         }
 
         # 脱敏
@@ -116,7 +112,7 @@ class TraceLogger:
         # 增量写入 HTML 事件片段
         self._write_html_event(event_obj)
 
-    def _sanitize_event(self, event: Dict) -> Dict:
+    def _sanitize_event(self, event: dict) -> dict:
         """脱敏敏感信息
 
         脱敏规则：
@@ -124,6 +120,7 @@ class TraceLogger:
         - 路径中的用户名: /Users/xxx/ -> /Users/***/
         """
         import copy
+
         event = copy.deepcopy(event)
 
         # 递归脱敏 payload
@@ -143,11 +140,11 @@ class TraceLogger:
         if isinstance(value, str):
             # 脱敏字符串
             # API Key: sk-xxx -> sk-***
-            value = re.sub(r'sk-[a-zA-Z0-9]+', 'sk-***', value)
+            value = re.sub(r"sk-[a-zA-Z0-9]+", "sk-***", value)
             # Bearer Token: Bearer xxx -> Bearer ***
-            value = re.sub(r'Bearer\s+[a-zA-Z0-9_\-]+', 'Bearer ***', value)
+            value = re.sub(r"Bearer\s+[a-zA-Z0-9_\-]+", "Bearer ***", value)
             # 路径中的用户名
-            value = re.sub(r'(/Users/|/home/|C:\\Users\\)[^/\\]+', r'\1***', value)
+            value = re.sub(r"(/Users/|/home/|C:\\Users\\)[^/\\]+", r"\1***", value)
             return value
         elif isinstance(value, dict):
             # 递归处理字典
@@ -177,11 +174,11 @@ class TraceLogger:
         self.jsonl_file.close()
         self.html_file.close()
 
-        print(f"✅ Trace 已保存:")
+        print("✅ Trace 已保存:")
         print(f"   JSONL: {self.jsonl_path}")
         print(f"   HTML:  {self.html_path}")
 
-    def _compute_stats(self) -> Dict[str, Any]:
+    def _compute_stats(self) -> dict[str, Any]:
         """计算统计数据
 
         Returns:
@@ -225,11 +222,13 @@ class TraceLogger:
 
             # 错误统计
             if event["event"] == "error":
-                stats["errors"].append({
-                    "step": event.get("step"),
-                    "type": event["payload"].get("error_type"),
-                    "message": event["payload"].get("message")
-                })
+                stats["errors"].append(
+                    {
+                        "step": event.get("step"),
+                        "type": event["payload"].get("error_type"),
+                        "message": event["payload"].get("message"),
+                    }
+                )
 
         # 计算时长
         if session_start and session_end:
@@ -393,7 +392,7 @@ class TraceLogger:
         self.html_file.write(header)
         self.html_file.flush()
 
-    def _write_html_event(self, event: Dict):
+    def _write_html_event(self, event: dict):
         """写入单个事件的 HTML 片段（增量写入）"""
         event_type = event["event"]
         step = event.get("step", "")
@@ -421,7 +420,7 @@ class TraceLogger:
         event_html = f"""
         <div class="{css_class}">
             <div class="event-header">
-                <span class="step">Step {step if step else '-'}</span>
+                <span class="step">Step {step if step else "-"}</span>
                 <span class="timestamp">{timestamp}</span>
                 <span class="event-type">{event_type}</span>
                 <span class="expandable" onclick="toggleDetails('{details_id}')">[▼ 详情]</span>
@@ -434,11 +433,13 @@ class TraceLogger:
         self.html_file.write(event_html)
         self.html_file.flush()
 
-    def _write_html_footer(self, stats: Dict[str, Any]):
+    def _write_html_footer(self, stats: dict[str, Any]):
         """写入 HTML 尾部（统计面板 + 脚本）"""
         # 构建工具调用统计表格
         tool_stats_rows = ""
-        for tool_name, count in sorted(stats["tool_calls"].items(), key=lambda x: x[1], reverse=True):
+        for tool_name, count in sorted(
+            stats["tool_calls"].items(), key=lambda x: x[1], reverse=True
+        ):
             tool_stats_rows += f"<tr><td>{tool_name}</td><td>{count}</td></tr>\n"
 
         # 构建错误列表
@@ -523,8 +524,8 @@ class TraceLogger:
                 {
                     "error_type": exc_type.__name__,
                     "message": str(exc_val),
-                    "stacktrace": str(exc_tb)
-                }
+                    "stacktrace": str(exc_tb),
+                },
             )
 
         # 自动 finalize

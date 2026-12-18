@@ -1,4 +1,5 @@
 """心跳线程只续租，并在终态错误时停止。"""
+
 from __future__ import annotations
 
 import threading

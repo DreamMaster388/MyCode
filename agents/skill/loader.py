@@ -3,11 +3,11 @@
 启动时扫描 `skills/` 下的元数据，按需读取 `SKILL.md` 正文；支持重新扫描。
 """
 
-from pathlib import Path
-from typing import Dict, Optional
 import re
-import yaml
 from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
 
 
 @dataclass
@@ -35,10 +35,10 @@ class SkillLoader:
         self.skills_dir = Path(skills_dir)
 
         # 完整技能缓存
-        self.skills_cache: Dict[str, Skill] = {}
+        self.skills_cache: dict[str, Skill] = {}
 
         # 仅元数据缓存（启动时加载）
-        self.metadata_cache: Dict[str, Dict] = {}
+        self.metadata_cache: dict[str, dict] = {}
 
         self._scan_skills()
 
@@ -82,7 +82,7 @@ class SkillLoader:
                 "dir": skill_dir,
             }
 
-    def _parse_frontmatter_only(self, path: Path) -> Optional[Dict]:
+    def _parse_frontmatter_only(self, path: Path) -> dict | None:
         """仅解析 YAML frontmatter；解析失败返回 None。"""
         try:
             content = path.read_text(encoding="utf-8")
@@ -90,7 +90,7 @@ class SkillLoader:
             return None
 
         # 匹配 --- 分隔符之间的内容
-        match = re.match(r'^---\s*\n(.*?)\n---\s*\n', content, re.DOTALL)
+        match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
 
         if not match:
             return None
@@ -111,7 +111,7 @@ class SkillLoader:
 
         return metadata
 
-    def get_skill(self, name: str) -> Optional[Skill]:
+    def get_skill(self, name: str) -> Skill | None:
         """按需加载完整技能；不存在或读取失败时返回 None。"""
         # 检查缓存
         if name in self.skills_cache:
@@ -130,7 +130,7 @@ class SkillLoader:
             return None
 
         # 提取 frontmatter 和 body
-        match = re.match(r'^---\s*\n(.*?)\n---\s*\n?(.*)$', content, re.DOTALL)
+        match = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", content, re.DOTALL)
 
         if not match:
             return None

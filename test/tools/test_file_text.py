@@ -2,6 +2,7 @@
 
 Seam 只取工具公开调用边界（run）。
 """
+
 import pytest
 
 from agents.tools.builtin import ReadTool
@@ -18,14 +19,12 @@ def sandbox(tmp_path):
 
 
 def _read(ws, path, **params):
-    return ReadTool(project_root=str(ws)).run(
-        {"path": path, **params}
-    )
+    return ReadTool(project_root=str(ws)).run({"path": path, **params})
 
 
 def test_read_strips_bom(sandbox):
     ws = sandbox
-    (ws / "bom.txt").write_bytes(_BOM + "hello\nworld\n".encode("utf-8"))
+    (ws / "bom.txt").write_bytes(_BOM + b"hello\nworld\n")
 
     resp = _read(ws, "bom.txt")
 
@@ -37,7 +36,7 @@ def test_read_strips_bom(sandbox):
 
 def test_read_plain_file_unchanged(sandbox):
     ws = sandbox
-    (ws / "plain.txt").write_bytes("hello\n".encode("utf-8"))
+    (ws / "plain.txt").write_bytes(b"hello\n")
 
     resp = _read(ws, "plain.txt")
 
@@ -74,7 +73,7 @@ def test_read_divides_lines_only_on_line_breaks(sandbox):
 
 def test_read_result_has_no_metadata_fields(sandbox):
     ws = sandbox
-    (ws / "plain.txt").write_bytes("hello\n".encode("utf-8"))
+    (ws / "plain.txt").write_bytes(b"hello\n")
 
     resp = _read(ws, "plain.txt")
 

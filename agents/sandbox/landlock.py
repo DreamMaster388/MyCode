@@ -5,13 +5,14 @@
 之所以走独立脚本(而非在本进程内 preexec_fn), 是为了避开 preexec_fn 的线程安全坑,
 并让"围栏只作用于子进程、不关住 agent 自身"这一点天然成立。
 """
+
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 from .base import (
     ConfinedCommand,
@@ -24,7 +25,7 @@ from .base import (
 _LAUNCHER = Path(__file__).resolve().parent / "landlock_exec.py"
 
 # 后端可用性探测有副作用(起子进程), 缓存结果避免每次命令都探测。
-_available_cache: Optional[bool] = None
+_available_cache: bool | None = None
 
 
 class LandlockBackend:

@@ -1,5 +1,6 @@
 """ToolRegistry 工具名大小写不敏感查找的单元测试。"""
-from typing import Any, Dict, List
+
+from typing import Any
 
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
@@ -10,10 +11,10 @@ class _EchoTool(Tool):
     def __init__(self, name: str = "Echo"):
         super().__init__(name=name, description="echo")
 
-    def get_parameters(self) -> List[ToolParameter]:
+    def get_parameters(self) -> list[ToolParameter]:
         return []
 
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         return ToolResponse.success(text="ok")
 
 

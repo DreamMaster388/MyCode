@@ -8,6 +8,7 @@ B1 方案里 Agent 循环在宿主机，所有"落地操作"都通过 docker exe
 - 仓库 conda env 由 eval_script 指定（通常 testbed）。
 - 补丁 = `git add -A && git diff --cached HEAD`（HEAD 即 base_commit）。
 """
+
 from __future__ import annotations
 
 import json
@@ -15,8 +16,8 @@ import shlex
 import subprocess
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Optional, Sequence
 
 from .build_patch import PATCH_MAX_BYTES, PATCH_MAX_FILE_BYTES, module_source
 
@@ -137,9 +138,9 @@ class DockerSandbox:
         activation: str = "cd /testbed",
         python_bin: str = DEFAULT_PY,
         network: str = DEFAULT_NETWORK,
-        name: Optional[str] = None,
+        name: str | None = None,
         workdir: str = CONTAINER_WORKDIR,
-        env: Optional[dict] = None,
+        env: dict | None = None,
     ) -> None:
         self.image = image
         self.instance_id = instance_id
@@ -153,7 +154,9 @@ class DockerSandbox:
         self._started = False
 
     # ---------------- 底层 ----------------
-    def _run(self, args: Sequence[str], input: Optional[str] = None, timeout: Optional[int] = None) -> ExecResult:
+    def _run(
+        self, args: Sequence[str], input: str | None = None, timeout: int | None = None
+    ) -> ExecResult:
         try:
             proc = subprocess.run(
                 ["docker", *args],
@@ -178,7 +181,9 @@ class DockerSandbox:
             return ExecResult(127, "", "docker CLI not found on PATH")
 
     # ---------------- 镜像/容器 ----------------
-    def ensure_image(self, pull: bool = True, pull_timeout: int = 7200, retries: int = 3) -> ExecResult:
+    def ensure_image(
+        self, pull: bool = True, pull_timeout: int = 7200, retries: int = 3
+    ) -> ExecResult:
         inspect = self._run(["image", "inspect", self.image], timeout=60)
         if inspect.ok:
             return inspect
@@ -186,7 +191,9 @@ class DockerSandbox:
             return inspect
         last = inspect
         for attempt in range(1, retries + 1):
-            print(f"[eval] pulling image {self.image} (attempt {attempt}/{retries}) ...", flush=True)
+            print(
+                f"[eval] pulling image {self.image} (attempt {attempt}/{retries}) ...", flush=True
+            )
             last = self._run(["pull", self.image], timeout=pull_timeout)
             if last.ok:
                 return last
@@ -198,11 +205,17 @@ class DockerSandbox:
         # 清理可能残留的同名容器
         self._run(["rm", "-f", self.name], timeout=120)
         args = [
-            "run", "-d", "--name", self.name,
-            "--network", self.network,
+            "run",
+            "-d",
+            "--name",
+            self.name,
+            "--network",
+            self.network,
             # 禁止进程通过 setuid 等方式提权
-            "--security-opt", "no-new-privileges:true",
-            "-w", self.workdir,
+            "--security-opt",
+            "no-new-privileges:true",
+            "-w",
+            self.workdir,
         ]
         for key, value in self.env.items():
             args += ["-e", f"{key}={value}"]
@@ -223,9 +236,9 @@ class DockerSandbox:
     def exec(
         self,
         argv: Sequence[str],
-        input: Optional[str] = None,
+        input: str | None = None,
         timeout: int = 120,
-        cwd: Optional[str] = None,
+        cwd: str | None = None,
     ) -> ExecResult:
         args = ["exec"]
         if input is not None:
@@ -239,7 +252,9 @@ class DockerSandbox:
         return self.exec(["bash", "-lc", full], timeout=timeout)
 
     # ---------------- 文件操作 ----------------
-    def read_text(self, path: str, offset: int = 0, limit: int = 2000, timeout: int = 120) -> ExecResult:
+    def read_text(
+        self, path: str, offset: int = 0, limit: int = 2000, timeout: int = 120
+    ) -> ExecResult:
         return self.exec(
             [self.python_bin, "-c", _READ_SCRIPT, path, str(offset), str(limit)],
             timeout=timeout,
@@ -268,7 +283,9 @@ class DockerSandbox:
             timeout=timeout,
         )
 
-    def grep(self, pattern: str, path: str = ".", glob_pat: Optional[str] = None, timeout: int = 180) -> ExecResult:
+    def grep(
+        self, pattern: str, path: str = ".", glob_pat: str | None = None, timeout: int = 180
+    ) -> ExecResult:
         p = shlex.quote(pattern)
         t = shlex.quote(path or ".")
         rg = ["rg", "--line-number", "--no-heading", "--with-filename", "--regexp", p]
@@ -282,7 +299,7 @@ class DockerSandbox:
     # ---------------- 补丁提取 ----------------
     def model_patch(
         self,
-        exclude_paths: Optional[Sequence[str]] = None,
+        exclude_paths: Sequence[str] | None = None,
         max_bytes: int = PATCH_MAX_BYTES,
         max_file_bytes: int = PATCH_MAX_FILE_BYTES,
         timeout: int = 300,

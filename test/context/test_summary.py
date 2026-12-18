@@ -1,4 +1,5 @@
 """ContextSummarizer 摘要遮蔽算法契约。"""
+
 from agents.context.summary import ContextSummarizer
 from agents.core.app_config import Config
 from agents.core.message import Message
@@ -237,9 +238,7 @@ def test_summarize_incremental_without_llm_returns_degraded_outcome():
     previous = Message("S1", "summary", id=5, replace=[0, 1])
     compression = [Message("m6", "user", id=6), Message("m7", "assistant", id=7)]
 
-    outcome = ContextSummarizer(Config()).summarize_incremental(
-        previous, compression
-    )
+    outcome = ContextSummarizer(Config()).summarize_incremental(previous, compression)
     summary = outcome.message
 
     assert summary.role == "summary"

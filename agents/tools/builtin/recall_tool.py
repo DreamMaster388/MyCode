@@ -4,7 +4,7 @@
 HistoryManager 中对应消息的原文；只读内存，不落盘、不接入沙箱。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..base import Tool, ToolParameter
 from ..errors import ToolErrorCode
@@ -45,7 +45,7 @@ class RecallTool(Tool):
         )
         self.history = history
 
-    def get_parameters(self) -> List[ToolParameter]:
+    def get_parameters(self) -> list[ToolParameter]:
         return [
             ToolParameter(
                 name="id",
@@ -67,7 +67,7 @@ class RecallTool(Tool):
             ),
         ]
 
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         try:
             message_id = self._as_int(parameters.get("id"))
         except (TypeError, ValueError):
@@ -85,10 +85,7 @@ class RecallTool(Tool):
         if not 0 <= message_id < len(history):
             return ToolResponse.error(
                 code=ToolErrorCode.NOT_FOUND,
-                message=(
-                    f"历史中不存在下标为 {message_id} 的消息"
-                    f"（当前共 {len(history)} 条消息）"
-                ),
+                message=(f"历史中不存在下标为 {message_id} 的消息（当前共 {len(history)} 条消息）"),
             )
 
         message = history[message_id]
@@ -101,9 +98,7 @@ class RecallTool(Tool):
             data = {"id": message_id, "role": message.role, "content": content}
         else:
             content = message.content[offset : offset + length]
-            header = (
-                f"[记忆{message_id}] [{message.role}] 偏移{offset}，长度{length}"
-            )
+            header = f"[记忆{message_id}] [{message.role}] 偏移{offset}，长度{length}"
             data = {
                 "id": message_id,
                 "role": message.role,
@@ -115,7 +110,7 @@ class RecallTool(Tool):
         return ToolResponse.success(text=f"{header}\n{content}", data=data)
 
     @staticmethod
-    def _as_int(value: Any) -> Optional[int]:
+    def _as_int(value: Any) -> int | None:
         """把参数转为整数；None 表示未提供，非法值抛 ValueError。"""
         if value is None:
             return None
@@ -123,7 +118,7 @@ class RecallTool(Tool):
             raise TypeError("bool 不是合法下标")
         return int(value)
 
-    def _optional_int(self, value: Any) -> Optional[int]:
+    def _optional_int(self, value: Any) -> int | None:
         """可选整数参数：缺失或非法时返回 None（回退为整条消息）。"""
         try:
             return self._as_int(value)

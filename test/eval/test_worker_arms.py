@@ -1,4 +1,5 @@
 """四个评测臂 YAML 自包含、提示词全文可用。"""
+
 from pathlib import Path
 
 from agents.core.app_config import load_config

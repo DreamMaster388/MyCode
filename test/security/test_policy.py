@@ -1,4 +1,5 @@
 """新安全核心：preset 映射、单一判定与 grant 行为。"""
+
 import os
 
 import pytest
@@ -26,6 +27,7 @@ def _policy(state, workspace):
 
 
 # ---------------- 三档 preset ----------------
+
 
 def test_inside_workspace_allowed_for_read_and_write(workspace):
     policy = _policy(SecurityState("build"), workspace)
@@ -58,6 +60,7 @@ def test_trusted_reads_all_but_denies_outside_write(workspace, outside):
 
 # ---------------- grant ----------------
 
+
 def test_read_grant_allows_outside_read_only(workspace, outside):
     state = SecurityState("build")
     state.add_read_grant(str(outside))
@@ -89,6 +92,7 @@ def test_switching_preset_keeps_grants(workspace, outside):
 
 
 # ---------------- 路径身份 ----------------
+
 
 @pytest.mark.skipif(os.name == "nt", reason="symlink test is POSIX-only")
 def test_symlink_escape_is_outside_workspace(workspace, outside):

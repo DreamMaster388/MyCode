@@ -2,6 +2,7 @@
 
 Seam 只取工具公开调用边界（run）。
 """
+
 import threading
 
 import pytest
@@ -22,18 +23,15 @@ def sandbox(tmp_path):
 
 
 def _write(ws, path, content):
-    return WriteTool(project_root=str(ws)).run(
-        {"path": path, "content": content}
-    )
+    return WriteTool(project_root=str(ws)).run({"path": path, "content": content})
 
 
 def _edit(ws, path, old, new):
-    return EditTool(project_root=str(ws)).run(
-        {"path": path, "old_string": old, "new_string": new}
-    )
+    return EditTool(project_root=str(ws)).run({"path": path, "old_string": old, "new_string": new})
 
 
 # ---------------- 落盘 ----------------
+
 
 def test_write_creates_missing_parent(sandbox):
     ws, _ = sandbox
@@ -78,6 +76,7 @@ def test_write_ignores_mtime_parameter(sandbox):
 
 # ---------------- 文本保真 ----------------
 
+
 def test_write_preserves_existing_bom(sandbox):
     ws, _ = sandbox
     (ws / "a.txt").write_bytes(_BOM + b"old\n")
@@ -119,6 +118,7 @@ def test_write_rejects_non_utf8_target(sandbox):
 
 
 # ---------------- 并发 ----------------
+
 
 def test_concurrent_writes_do_not_interleave(sandbox):
     ws, _ = sandbox
@@ -180,6 +180,7 @@ def test_read_never_sees_partial_write(sandbox):
 
 
 # ---------------- 编辑工具的保真 ----------------
+
 
 def test_edit_single_line_in_crlf_file(sandbox):
     ws, _ = sandbox

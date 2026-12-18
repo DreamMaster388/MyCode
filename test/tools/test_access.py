@@ -1,4 +1,5 @@
 """文件工具接入新安全判定：allow / ask(当前拒绝) / deny。"""
+
 import os
 
 import pytest
@@ -24,35 +25,40 @@ def _provider(state, ws):
 
 def _read(ws, state, path):
     return ReadTool(
-        project_root=str(ws), working_dir=str(ws),
+        project_root=str(ws),
+        working_dir=str(ws),
         policy_provider=_provider(state, ws),
     ).run({"path": path})
 
 
 def _write(ws, state, path, content="x"):
     return WriteTool(
-        project_root=str(ws), working_dir=str(ws),
+        project_root=str(ws),
+        working_dir=str(ws),
         policy_provider=_provider(state, ws),
     ).run({"path": path, "content": content})
 
 
 def _edit(ws, state, path, old, new):
     return EditTool(
-        project_root=str(ws), working_dir=str(ws),
+        project_root=str(ws),
+        working_dir=str(ws),
         policy_provider=_provider(state, ws),
     ).run({"path": path, "old_string": old, "new_string": new})
 
 
 def _grep(ws, state, path):
     return GrepTool(
-        project_root=str(ws), working_dir=str(ws),
+        project_root=str(ws),
+        working_dir=str(ws),
         policy_provider=_provider(state, ws),
     ).run({"pattern": "secret", "path": path})
 
 
 def _glob(ws, state, path):
     return GlobTool(
-        project_root=str(ws), working_dir=str(ws),
+        project_root=str(ws),
+        working_dir=str(ws),
         policy_provider=_provider(state, ws),
     ).run({"pattern": "*.txt", "path": path})
 

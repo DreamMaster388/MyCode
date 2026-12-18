@@ -1,9 +1,9 @@
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Optional
 
-from .message import Message
-from .llm import HelloAgentsLLM
 from .app_config import Config
+from .llm import HelloAgentsLLM
+from .message import Message
 
 if TYPE_CHECKING:
     from ..tools.registry import ToolRegistry
@@ -23,9 +23,9 @@ class Agent(ABC):
         self,
         name: str,
         llm: HelloAgentsLLM,
-        system_prompt: Optional[str] = None,
-        config: Optional[Config] = None,
-        tool_registry: Optional['ToolRegistry'] = None
+        system_prompt: str | None = None,
+        config: Config | None = None,
+        tool_registry: Optional["ToolRegistry"] = None,
     ):
         self.name = name
         self.llm = llm
@@ -36,25 +36,24 @@ class Agent(ABC):
         self.tool_registry = tool_registry
 
         # 上下文工程组件：工厂按开关装配，关闭的功能不实例化
-        from ..context.history import HistoryManager
         from ..context.factory import build_context_components
+        from ..context.history import HistoryManager
 
         self.history_manager = HistoryManager()
-        components = build_context_components(
-            self.config, self.history_manager, self.llm
-        )
+        components = build_context_components(self.config, self.history_manager, self.llm)
         self.context_builder = components.builder
         if components.recall_tool is not None and self.tool_registry is not None:
             self.tool_registry.register_tool(components.recall_tool)
 
         # 可观测性组件
         from ..observability.trace_logger import TraceLogger
-        self.trace_logger: Optional[TraceLogger] = None
+
+        self.trace_logger: TraceLogger | None = None
         if self.config.trace.enabled:
             self.trace_logger = TraceLogger(
                 output_dir=self.config.trace.dir,
                 sanitize=self.config.trace.sanitize,
-                html_include_raw_response=self.config.trace.html_include_raw_response
+                html_include_raw_response=self.config.trace.html_include_raw_response,
             )
             # 记录会话开始
             self.trace_logger.log_event(
@@ -62,8 +61,8 @@ class Agent(ABC):
                 {
                     "agent_name": self.name,
                     "agent_type": self.__class__.__name__,
-                    "config": self.config.model_dump()
-                }
+                    "config": self.config.model_dump(),
+                },
             )
 
         # 会话元数据
@@ -73,7 +72,7 @@ class Agent(ABC):
             "created_at": datetime.now().isoformat(),
             "total_tokens": 0,
             "total_steps": 0,
-            "duration_seconds": 0
+            "duration_seconds": 0,
         }
 
     @abstractmethod
@@ -93,7 +92,7 @@ class Agent(ABC):
 
     # ==================== 工具调用通用能力 ====================
 
-    def _build_tool_schemas(self) -> List[Dict[str, Any]]:
+    def _build_tool_schemas(self) -> list[dict[str, Any]]:
         """构建工具 JSON Schema
 
         Returns:
@@ -102,11 +101,11 @@ class Agent(ABC):
         if not self.tool_registry:
             return []
 
-        schemas: List[Dict[str, Any]] = []
+        schemas: list[dict[str, Any]] = []
 
         for tool in self.tool_registry.get_all_tools():
-            properties: Dict[str, Any] = {}
-            required: List[str] = []
+            properties: dict[str, Any] = {}
+            required: list[str] = []
 
             try:
                 parameters = tool.get_parameters()
@@ -116,7 +115,7 @@ class Agent(ABC):
             for param in parameters:
                 properties[param.name] = {
                     "type": self._map_parameter_type(param.type),
-                    "description": param.description or ""
+                    "description": param.description or "",
                 }
                 if properties[param.name]["type"] == "array" and param.items is not None:
                     properties[param.name]["items"] = param.items
@@ -125,16 +124,13 @@ class Agent(ABC):
                 if getattr(param, "required", True):
                     required.append(param.name)
 
-            schema: Dict[str, Any] = {
+            schema: dict[str, Any] = {
                 "type": "function",
                 "function": {
                     "name": tool.name,
                     "description": tool.description or "",
-                    "parameters": {
-                        "type": "object",
-                        "properties": properties
-                    }
-                }
+                    "parameters": {"type": "object", "properties": properties},
+                },
             }
             if required:
                 schema["function"]["parameters"]["required"] = required
@@ -157,7 +153,9 @@ class Agent(ABC):
             return normalized
         return "string"
 
-    def _convert_parameter_types(self, tool_name: str, param_dict: Dict[str, Any]) -> Dict[str, Any]:
+    def _convert_parameter_types(
+        self, tool_name: str, param_dict: dict[str, Any]
+    ) -> dict[str, Any]:
         """根据工具定义转换参数类型
 
         Args:
@@ -180,7 +178,7 @@ class Agent(ABC):
             return param_dict
 
         type_mapping = {param.name: param.type for param in tool_params}
-        converted: Dict[str, Any] = {}
+        converted: dict[str, Any] = {}
 
         for key, value in param_dict.items():
             param_type = type_mapping.get(key)
@@ -210,7 +208,7 @@ class Agent(ABC):
 
         return converted
 
-    def _execute_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> str:
         """执行工具调用并返回字符串结果
 
         Args:
@@ -233,8 +231,11 @@ class Agent(ABC):
 
             # 根据状态添加前缀
             from ..tools.response import ToolStatus
+
             if response.status == ToolStatus.ERROR:
-                error_code = response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
+                error_code = (
+                    response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
+                )
                 return f"❌ 错误 [{error_code}]: {response.text}"
             elif response.status == ToolStatus.PARTIAL:
                 return f"⚠️ 部分成功: {response.text}"

@@ -1,13 +1,14 @@
 """HistoryManager 只负责存储、id、轮次与序列化。"""
+
 import pytest
 
 from agents.context.history import HistoryManager
 from agents.core.message import Message
 
-
 # --------------------------------------------------------------------------- #
 # 测试辅助
 # --------------------------------------------------------------------------- #
+
 
 def _manager_with(roles):
     manager = HistoryManager()
@@ -19,6 +20,7 @@ def _manager_with(roles):
 # --------------------------------------------------------------------------- #
 # 一、append / id
 # --------------------------------------------------------------------------- #
+
 
 def test_append_assigns_sequential_ids_from_zero():
     manager = HistoryManager()
@@ -66,6 +68,7 @@ def test_append_many_messages_keeps_strictly_increasing_ids():
 # 二、轮次边界
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize(
     "roles, expected",
     [
@@ -102,6 +105,7 @@ def test_find_round_boundaries_empty_history_returns_empty_list():
 # 三、读取与清空
 # --------------------------------------------------------------------------- #
 
+
 def test_get_history_returns_a_copy():
     manager = _manager_with(["user", "assistant"])
 
@@ -125,6 +129,7 @@ def test_clear_removes_messages_but_keeps_id_counter_and_bumps_revision():
 # --------------------------------------------------------------------------- #
 # 四、序列化
 # --------------------------------------------------------------------------- #
+
 
 def test_to_dict_contains_history_next_id_rounds():
     manager = _manager_with(["user", "assistant", "user", "assistant"])
@@ -162,9 +167,7 @@ def test_load_from_dict_prefers_saved_next_id_when_greater():
 def test_load_from_dict_never_reuses_existing_ids():
     restored = HistoryManager()
 
-    restored.load_from_dict(
-        {"history": [{"id": 7, "role": "user", "content": "u"}], "next_id": 1}
-    )
+    restored.load_from_dict({"history": [{"id": 7, "role": "user", "content": "u"}], "next_id": 1})
 
     assert restored.append(Message("next", "user")).id == 8
 
@@ -181,6 +184,7 @@ def test_load_from_dict_bumps_revision():
 # --------------------------------------------------------------------------- #
 # 五、契约边界
 # --------------------------------------------------------------------------- #
+
 
 def test_history_no_longer_owns_context_token_or_summary():
     manager = HistoryManager()

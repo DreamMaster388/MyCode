@@ -3,6 +3,7 @@
 独立说明：本文件按 `docs/sdlc/feat/eval-add-metrics/spec.md` 推导断言，
 用假 LLM 驱动真实 CodeAgent 主循环；不联网、不调用真实模型。
 """
+
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
@@ -10,8 +11,8 @@ from agents.core.app_config import Config
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
 
-
 # ------------------------------------------------------------------ 辅助 --
+
 
 def _usage(input_tokens, output_tokens, cached_tokens, available=True):
     """适配器解析后的标准 usage 形状。"""
@@ -48,8 +49,7 @@ class _FakeLLM:
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
         self.calls += 1
-        for chunk in self.rounds.pop(0):
-            yield chunk
+        yield from self.rounds.pop(0)
 
     def invoke_with_tools(self, *args, **kwargs):
         raise AssertionError("本用例不应触发 _conclude")
@@ -82,6 +82,7 @@ def _run(agent):
 # =================================================================== R1 ====
 # stream_run 每轮消费 usage，累计输入/输出/缓存进会话元数据。
 
+
 def test_r1_stream_run_accumulates_input_output_cached_tokens():
     agent = _agent(
         [
@@ -113,6 +114,7 @@ def test_r1_no_usage_rounds_keep_metrics_zero():
 # =================================================================== R5 ====
 # total_steps 每轮 step 计一次；请求次数复用它。
 
+
 def test_r5_total_steps_counts_each_llm_round():
     llm = _FakeLLM(
         [
@@ -137,6 +139,7 @@ def test_r5_total_steps_counts_each_llm_round():
 # =================================================================== R8 ====
 # total_tokens 仍为输入+输出。
 
+
 def test_r8_total_tokens_equals_input_plus_output():
     agent = _agent(
         [
@@ -152,6 +155,7 @@ def test_r8_total_tokens_equals_input_plus_output():
 
 # =================================================================== R3 ====
 # 缓存字段缺失：命中记 0，可用性标记为否。
+
 
 def test_r3_missing_cache_fields_record_zero_and_unavailable():
     usage_without_cache = {
@@ -184,6 +188,7 @@ def test_r3_one_round_reports_cache_unavailable():
 
 # ============================================================ 流式降级 ====
 # 末个 chunk 不带 usage：按 0 计，且缓存可用性置否，不中断运行。
+
 
 def test_stream_usage_missing_degrades_to_zero_and_unavailable():
     agent = _agent([[_done({})]])

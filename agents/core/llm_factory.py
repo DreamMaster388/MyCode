@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional, Type
-
 from .app_config import Config
 from .llm import HelloAgentsLLM
 from .llm_error import RetryConfig
@@ -11,7 +9,7 @@ from .llm_error import RetryConfig
 
 def build_llm(
     config: Config,
-    llm_cls: Optional[Type[HelloAgentsLLM]] = None,
+    llm_cls: type[HelloAgentsLLM] | None = None,
 ) -> HelloAgentsLLM:
     cls = llm_cls or HelloAgentsLLM
     return cls(

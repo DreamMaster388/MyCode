@@ -20,9 +20,7 @@ def build_executors(worker: WorkerConfig, agent: Config) -> ExecutorRegistry:
             resolve_swebench_python,
         )
 
-        python = resolve_swebench_python(
-            worker.executors.swebench_judge.swebench_python
-        )
+        python = resolve_swebench_python(worker.executors.swebench_judge.swebench_python)
         executors.append(
             SwebenchJudgeExecutor(
                 config=worker.executors.swebench_judge,

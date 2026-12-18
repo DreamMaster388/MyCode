@@ -67,11 +67,7 @@ def test_out_of_range_fails_fast(tmp_path):
 def test_invalid_truncation_combination_fails_fast(tmp_path):
     path = _write(
         tmp_path,
-        "context:\n"
-        "  truncation:\n"
-        "    threshold: 100\n"
-        "    head_chars: 80\n"
-        "    tail_chars: 30\n",
+        "context:\n  truncation:\n    threshold: 100\n    head_chars: 80\n    tail_chars: 30\n",
     )
 
     with pytest.raises(ConfigError) as exc_info:

@@ -14,9 +14,10 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import yaml
 from dotenv import load_dotenv
@@ -24,9 +25,7 @@ from dotenv import load_dotenv
 from ..executors.swebench_judge import resolve_swebench_python
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_FIXTURE = (
-    Path(__file__).with_name("fixtures") / "swebench-lite-astropy-12907.json"
-)
+DEFAULT_FIXTURE = Path(__file__).with_name("fixtures") / "swebench-lite-astropy-12907.json"
 DEFAULT_AGENT_CONFIG = REPO_ROOT / "configs" / "arms" / "full.yaml"
 
 
@@ -66,9 +65,7 @@ def _pick(records: list[dict[str, Any]], executor: str) -> dict[str, Any] | None
     for item in records:
         if item.get("executor") != executor:
             continue
-        if best is None or str(item.get("completed_at", "")) > str(
-            best.get("completed_at", "")
-        ):
+        if best is None or str(item.get("completed_at", "")) > str(best.get("completed_at", "")):
             best = item
     return best
 
@@ -200,9 +197,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     results_dir = (
-        Path(args.results_dir or f"memory/worker/acceptance-{stamp}")
-        .expanduser()
-        .resolve()
+        Path(args.results_dir or f"memory/worker/acceptance-{stamp}").expanduser().resolve()
     )
     results_dir.mkdir(parents=True, exist_ok=True)
     seed_path = results_dir / "seed.json"
@@ -281,7 +276,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 break
             if worker.poll() is not None:
                 print(
-                    f"[验收] worker 提前退出（exit {worker.returncode}），见 {results_dir / 'worker.log'}",
+                    f"[验收] worker 提前退出（exit {worker.returncode}），见 {results_dir / 'worker.log'}",  # noqa: E501
                     file=sys.stderr,
                 )
                 return 1

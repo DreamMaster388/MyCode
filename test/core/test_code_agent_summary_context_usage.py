@@ -2,9 +2,8 @@
 
 用假 LLM 同时提供摘要 invoke 与主循环流式返回；不联网、不调用真实模型。
 """
-from __future__ import annotations
 
-import json
+from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config

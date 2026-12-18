@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 from urllib.parse import quote
 
 import requests
@@ -115,9 +116,7 @@ class AgentLabClient:
         try:
             data = response.json()
         except ValueError as exc:
-            raise AgentLabBadRequest(
-                f"平台响应不是 JSON（HTTP {response.status_code}）"
-            ) from exc
+            raise AgentLabBadRequest(f"平台响应不是 JSON（HTTP {response.status_code}）") from exc
         if not isinstance(data, dict):
             raise AgentLabBadRequest("平台响应必须是 JSON object")
         return data

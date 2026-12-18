@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any
 
 CATEGORY_KEYS = (
     "system",
@@ -28,7 +29,7 @@ def _payload_length(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
-def _prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
+def _prompt_tokens(usage: dict[str, Any] | None) -> int:
     if not usage:
         return 0
     value = usage.get("prompt_tokens")
@@ -37,7 +38,7 @@ def _prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
     return value if isinstance(value, int) and value > 0 else 0
 
 
-def _category_from_message(message: Dict[str, Any]) -> str:
+def _category_from_message(message: dict[str, Any]) -> str:
     role = message.get("role")
     if role == "system":
         return "system"
@@ -50,7 +51,7 @@ def _category_from_message(message: Dict[str, Any]) -> str:
     return "user"
 
 
-def _allocate(total: int, lengths: Sequence[int]) -> List[int]:
+def _allocate(total: int, lengths: Sequence[int]) -> list[int]:
     """最大余数法：整数分配之和严格等于 total。"""
     if total <= 0 or not lengths:
         return [0] * len(lengths)
@@ -71,7 +72,7 @@ def _allocate(total: int, lengths: Sequence[int]) -> List[int]:
     return allocated
 
 
-def _arguments_length(function: Dict[str, Any]) -> int:
+def _arguments_length(function: dict[str, Any]) -> int:
     """工具参数的发送长度：字符串按字符数，其余按序列化 JSON 计。"""
     arguments = function.get("arguments")
     if isinstance(arguments, str):
@@ -89,34 +90,34 @@ class _ToolCall:
 class _Segment:
     category: str
     length: int
-    tool_calls: List[_ToolCall] = field(default_factory=list)
-    tool_result_name: Optional[str] = None
+    tool_calls: list[_ToolCall] = field(default_factory=list)
+    tool_result_name: str | None = None
 
 
 @dataclass
 class _PendingRequest:
-    segments: List[_Segment]
+    segments: list[_Segment]
 
 
 class ContextUsageTracker:
     """一次 run 的输入 token 归集器。"""
 
     def __init__(self) -> None:
-        self._categories: Dict[str, int] = {key: 0 for key in CATEGORY_KEYS}
-        self._tools: Dict[str, Dict[str, int]] = {}
+        self._categories: dict[str, int] = {key: 0 for key in CATEGORY_KEYS}
+        self._tools: dict[str, dict[str, int]] = {}
         self._summary_calls = 0
-        self._pending: Optional[_PendingRequest] = None
-        self._call_names: Dict[str, str] = {}
+        self._pending: _PendingRequest | None = None
+        self._call_names: dict[str, str] = {}
 
     def begin_request(
         self,
-        messages: List[Dict[str, Any]],
-        labels: List[str],
-        tools: Optional[List[Dict[str, Any]]] = None,
+        messages: list[dict[str, Any]],
+        labels: list[str],
+        tools: list[dict[str, Any]] | None = None,
     ) -> None:
         """记录一次主循环/收尾请求的类别段与各类别内的工具调用。"""
         self._pending = None
-        segments: List[_Segment] = []
+        segments: list[_Segment] = []
         if tools:
             segments.append(_Segment("tool_schema", _payload_length(tools)))
 
@@ -149,16 +150,14 @@ class ContextUsageTracker:
 
         self._pending = _PendingRequest(segments=segments)
 
-    def commit_request(self, prompt_tokens: Optional[int]) -> None:
+    def commit_request(self, prompt_tokens: int | None) -> None:
         """用真实输入 token 按长度份额落账；无 usage 时只清空待处理请求。"""
         pending = self._pending
         self._pending = None
         if pending is None or not isinstance(prompt_tokens, int) or prompt_tokens <= 0:
             return
 
-        allocations = _allocate(
-            prompt_tokens, [segment.length for segment in pending.segments]
-        )
+        allocations = _allocate(prompt_tokens, [segment.length for segment in pending.segments])
         for segment, tokens in zip(pending.segments, allocations):
             self._categories[segment.category] += tokens
             if segment.category == "assistant":
@@ -179,9 +178,7 @@ class ContextUsageTracker:
     def _add_tool_tokens(self, tool_name: str, tokens: int) -> None:
         if tokens <= 0:
             return
-        entry = self._tools.setdefault(
-            tool_name or "unknown", {"input_tokens": 0, "calls": 0}
-        )
+        entry = self._tools.setdefault(tool_name or "unknown", {"input_tokens": 0, "calls": 0})
         entry["input_tokens"] += tokens
 
     def count_tool_call(self, name: str) -> None:
@@ -194,19 +191,17 @@ class ContextUsageTracker:
         """请求失败且没有真实 usage 时丢弃待处理段。"""
         self._pending = None
 
-    def record_summary_call(self, usage: Optional[Dict[str, Any]]) -> None:
+    def record_summary_call(self, usage: dict[str, Any] | None) -> None:
         """摘要触发即计数；有真实输入 token 时整次归入 summary_call。"""
         self._summary_calls += 1
         prompt_tokens = _prompt_tokens(usage)
         if prompt_tokens:
             self._categories["summary_call"] += prompt_tokens
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """输出 run 元数据中的 context_usage；固定形状，便于 eval/前端消费。"""
         return {
             "categories": dict(self._categories),
-            "tools": {
-                name: dict(entry) for name, entry in self._tools.items()
-            },
+            "tools": {name: dict(entry) for name, entry in self._tools.items()},
             "summary_calls": self._summary_calls,
         }

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, Mapping, Optional
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -32,7 +33,7 @@ class LLMSettings(_ConfigModel):
     model: str = Field("deepseek-chat", min_length=1)
     base_url: str = Field("https://api.deepseek.com", min_length=1)
     temperature: float = Field(0.7, ge=0.0, le=2.0)
-    max_tokens: Optional[int] = Field(None, gt=0)
+    max_tokens: int | None = Field(None, gt=0)
     timeout: int = Field(60, gt=0)
     retry: RetrySettings = Field(default_factory=RetrySettings)
 
@@ -63,7 +64,7 @@ class TruncationSettings(_ConfigModel):
     tail_chars: int = Field(500, ge=0)
 
     @model_validator(mode="after")
-    def _validate_budget(self) -> "TruncationSettings":
+    def _validate_budget(self) -> TruncationSettings:
         if self.head_chars + self.tail_chars > self.threshold:
             raise ValueError("head_chars + tail_chars 不能大于 threshold")
         return self
@@ -90,9 +91,7 @@ class KernelSandboxSettings(_ConfigModel):
 class SecuritySettings(_ConfigModel):
     mode: Literal["plan", "build", "trusted"] = "build"
     path_guard: PathGuardSettings = Field(default_factory=PathGuardSettings)
-    kernel_sandbox: KernelSandboxSettings = Field(
-        default_factory=KernelSandboxSettings
-    )
+    kernel_sandbox: KernelSandboxSettings = Field(default_factory=KernelSandboxSettings)
 
 
 class ContextSettings(_ConfigModel):
@@ -158,7 +157,7 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError(_format_validation_error(exc)) from exc
 
 
-def api_key_from_env(env: Optional[Mapping[str, str]] = None) -> str:
+def api_key_from_env(env: Mapping[str, str] | None = None) -> str:
     """从环境变量读取 LLM API key；缺失时 fail-fast。"""
     source = os.environ if env is None else env
     value = source.get("LLM_API_KEY")

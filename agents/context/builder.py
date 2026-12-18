@@ -6,7 +6,7 @@
 """
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from ..core.app_config import Config
 from ..core.message import Message
@@ -22,29 +22,29 @@ class ContextBuilder:
         self,
         history: HistoryManager,
         config: Config,
-        pruner: Optional[ContextPruner] = None,
-        summarizer: Optional[ContextSummarizer] = None,
+        pruner: ContextPruner | None = None,
+        summarizer: ContextSummarizer | None = None,
     ):
         self.history = history
         self.config = config
         self.pruner = pruner
         self.summarizer = summarizer
         # 最近一次 build 触发的摘要结果；由调用方消费一次后清空
-        self._last_summary_outcome: Optional[SummaryOutcome] = None
+        self._last_summary_outcome: SummaryOutcome | None = None
         # 最近一次 build 返回列表的逐条类别标注；由调用方消费一次后清空
-        self._last_context_labels: List[str] = []
+        self._last_context_labels: list[str] = []
         # 大模型侧返回的真实输入 token 数（锚点总量）
         self._history_token_count = 0
         # 锚点边界：该次实际发送视图的最大消息 id；None 表示还没有锚点
-        self._history_token_count_max_id: Optional[int] = None
+        self._history_token_count_max_id: int | None = None
         # 计量对应的 history.revision；clear/load 后据此归零
         self._history_revision = history.revision
 
     def build(
         self,
-        system_prompt: Optional[str] = None,
-        extra_messages: Optional[List[Dict[str, Any]]] = None,
-    ) -> List[Dict[str, Any]]:
+        system_prompt: str | None = None,
+        extra_messages: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
         """构建一次请求的上下文。
 
         Args:
@@ -58,29 +58,22 @@ class ContextBuilder:
         self._last_summary_outcome = None
         self._last_context_labels = []
 
-        messages = self.history.get_history()
-
-        if self.pruner is not None:
-            messages = self.pruner.prune(messages)
+        messages = self._current_view()
         if self.summarizer is not None:
-            messages = self.summarizer.apply_summary_masking(messages)
-            if (
-                self._visible_assistant_count(messages) >= 2
-                and self.should_summarize(messages, extra_messages)
+            if self._visible_assistant_count(messages) >= 2 and self.should_summarize(
+                messages, extra_messages
             ):
                 selected, keep = self.summarizer.select_summary_region(messages)
                 if selected and selected[0].role == "summary":
-                    outcome = self.summarizer.summarize_incremental(
-                        selected[0], selected[1:]
-                    )
+                    outcome = self.summarizer.summarize_incremental(selected[0], selected[1:])
                 else:
                     outcome = self.summarizer.summarize(selected)
                 self.history.append(outcome.message)
                 self._last_summary_outcome = outcome
                 messages = [outcome.message] + keep
 
-        context: List[Dict[str, Any]] = []
-        labels: List[str] = []
+        context: list[dict[str, Any]] = []
+        labels: list[str] = []
         if system_prompt:
             context.append({"role": "system", "content": system_prompt})
             labels.append("system")
@@ -94,7 +87,7 @@ class ContextBuilder:
         return context
 
     @staticmethod
-    def _visible_assistant_count(messages: List[Message]) -> int:
+    def _visible_assistant_count(messages: list[Message]) -> int:
         """遮蔽后的视图里可见 assistant 轮数；头部 summary 不计入。"""
         visible = messages[1:] if messages and messages[0].role == "summary" else messages
         return sum(1 for message in visible if message.role == "assistant")
@@ -112,7 +105,7 @@ class ContextBuilder:
             return "system"
         return "user"
 
-    def take_context_labels(self) -> List[str]:
+    def take_context_labels(self) -> list[str]:
         """取出最近一次 build 的逐条类别标注，并清空。
 
         返回列表与 build() 的返回值一一对应；未 build 或已取过时返回空列表。
@@ -121,7 +114,7 @@ class ContextBuilder:
         self._last_context_labels = []
         return labels
 
-    def take_summary_outcome(self) -> Optional[SummaryOutcome]:
+    def take_summary_outcome(self) -> SummaryOutcome | None:
         """取出最近一次 build 触发的摘要结果，并清空。
 
         未触发摘要时返回 None；同一结果只能取一次，避免调用方重复记账。
@@ -144,7 +137,7 @@ class ContextBuilder:
         self._history_revision = self.history.revision
 
     @staticmethod
-    def _payload_text(payload: Dict[str, Any]) -> str:
+    def _payload_text(payload: dict[str, Any]) -> str:
         """实际发送 payload 的 JSON 文本；不含 history 内部字段。"""
         return json.dumps(payload, ensure_ascii=False)
 
@@ -162,15 +155,13 @@ class ContextBuilder:
         )
         self._history_revision = self.history.revision
 
-    def _estimated_tail(self, messages: List[Message], extra_messages) -> Tuple[int, int]:
+    def _estimated_tail(self, messages: list[Message], extra_messages) -> tuple[int, int]:
         """返回 (字符数, UTF-8 字节数)；有锚点时只统计边界之后的消息。"""
         char_count = 0
         byte_count = 0
         boundary = self._history_token_count_max_id
         for message in messages:
-            if boundary is not None and (
-                message.id is None or message.id <= boundary
-            ):
+            if boundary is not None and (message.id is None or message.id <= boundary):
                 continue
             text = self._payload_text(message.to_llm_dict())
             char_count += len(text)
@@ -183,8 +174,8 @@ class ContextBuilder:
 
     def should_summarize(
         self,
-        messages: Optional[List[Message]] = None,
-        extra_messages: Optional[List[Dict[str, Any]]] = None,
+        messages: list[Message] | None = None,
+        extra_messages: list[dict[str, Any]] | None = None,
     ) -> bool:
         """是否需要摘要：锚点总量 + 尾部双估算是否超过各自阈值。
 
@@ -200,9 +191,7 @@ class ContextBuilder:
         char_tokens = (char_count + 3) // 4
         byte_tokens = (byte_count + 3) // 4
         prompt_tokens = (
-            self._history_token_count
-            if self._history_token_count_max_id is not None
-            else 0
+            self._history_token_count if self._history_token_count_max_id is not None else 0
         )
         return (
             prompt_tokens + char_tokens
@@ -210,7 +199,7 @@ class ContextBuilder:
             or prompt_tokens + byte_tokens > self.config.context.window
         )
 
-    def _current_view(self) -> List[Message]:
+    def _current_view(self) -> list[Message]:
         """按当前配置生成实际发送视图（裁剪 + 摘要遮蔽）。"""
         messages = self.history.get_history()
         if self.pruner is not None:

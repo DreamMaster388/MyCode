@@ -7,11 +7,10 @@ import logging
 import signal
 import sys
 import threading
-from typing import Sequence
+from collections.abc import Sequence
 
 from .client import AgentLabClient
 from .config import (
-    WorkerConfig,
     effective_agent_config,
     load_agent_config,
     load_worker_config,

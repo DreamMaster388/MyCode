@@ -3,6 +3,7 @@
 假 LLM 发出 tool_call，真实 CodeAgent 执行假工具并回填 tool 消息；
 断言按工具名聚合的输入 token 与调用次数。不联网、不执行真实工具。
 """
+
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
@@ -42,8 +43,7 @@ class _FakeLLM:
         self.rounds = list(rounds)
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        for chunk in self.rounds.pop(0):
-            yield chunk
+        yield from self.rounds.pop(0)
 
     def invoke_with_tools(self, *args, **kwargs):
         raise AssertionError("本用例不应触发收尾")
@@ -163,7 +163,11 @@ def test_multi_tool_call_split_follows_arguments_length():
                 "role": "assistant",
                 "content": "",
                 "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "Bash", "arguments": "{}"}},
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "Bash", "arguments": "{}"},
+                    },
                     {
                         "id": "c2",
                         "type": "function",
@@ -190,15 +194,17 @@ def test_tool_result_tokens_map_to_originating_tool():
                 "role": "assistant",
                 "content": "",
                 "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "Noop", "arguments": "{}"}}
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "Noop", "arguments": "{}"},
+                    }
                 ],
             }
         ]
         labels = ["assistant"]
         if with_result:
-            messages.append(
-                {"role": "tool", "tool_call_id": "c1", "content": "x" * 500}
-            )
+            messages.append({"role": "tool", "tool_call_id": "c1", "content": "x" * 500})
             labels.append("tool_result")
         usage = _tracker_usage(messages, labels)
         assert "unknown" not in usage["tools"]

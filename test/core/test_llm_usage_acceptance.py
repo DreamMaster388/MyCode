@@ -6,6 +6,7 @@ R1 的 usage 数据来源、R8 的旧 usage 键语义）推导断言；不修改
 全部用例在宿主机运行：用 SimpleNamespace 伪造 OpenAI SDK 的响应对象与流式
 chunk，不联网、不调用真实模型。
 """
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ _MISSING = object()
 
 
 # ------------------------------------------------------------------ 构造 --
+
 
 def _raw(prompt=100, completion=50, total=150, **extra):
     raw = {
@@ -79,11 +81,7 @@ def _chunk(content=None, usage=_MISSING, finish_reason=None):
 
 def _completion(content="ok", usage=_MISSING):
     response = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(content=content, tool_calls=None)
-            )
-        ],
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=None))],
         model="fake-model",
     )
     if usage is not _MISSING:
@@ -93,6 +91,7 @@ def _completion(content="ok", usage=_MISSING):
 
 # =================================================================== R2 ====
 # 缓存命中优先 prompt_cache_hit_tokens，回退 prompt_tokens_details.cached_tokens。
+
 
 def test_r2_reads_deepseek_prompt_cache_hit_tokens():
     usage = _parse_usage(_raw(prompt_cache_hit_tokens=40))
@@ -151,9 +150,7 @@ def test_r2_non_stream_calls_use_shared_parser():
 def test_r2_stream_invoke_with_tools_done_chunk_carries_new_fields():
     adapter = _adapter([_chunk("hi"), _chunk(usage=_usage_obj())])
 
-    chunks = list(
-        adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], [])
-    )
+    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
     done = chunks[-1]
 
     assert done.type == LLMStreamChunkType.DONE
@@ -165,6 +162,7 @@ def test_r2_stream_invoke_with_tools_done_chunk_carries_new_fields():
 
 # =================================================================== R3 ====
 # 无缓存字段：记 0 且标记不可用；真实的 0 命中必须与"不可用"可区分。
+
 
 @pytest.mark.parametrize(
     "raw",
@@ -202,6 +200,7 @@ def test_r3_empty_usage_degrades_to_empty_dict():
 # =================================================================== R8 ====
 # usage 旧键（prompt/completion/total_tokens）保留，语义不变。
 
+
 def test_r8_legacy_usage_keys_preserved():
     usage = _parse_usage(_raw(prompt_cache_hit_tokens=40))
 
@@ -221,12 +220,11 @@ def test_r8_total_tokens_falls_back_to_input_plus_output():
 # ============================================================ 流式降级 ====
 # 响应 usage 缺失 / 末 chunk 无 usage：不抛异常，usage 降级为空（调用方按 0 计）。
 
+
 def test_stream_invoke_with_tools_last_chunk_without_usage_yields_empty_usage():
     adapter = _adapter([_chunk("hi", usage=None), _chunk("done")])
 
-    chunks = list(
-        adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], [])
-    )
+    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
 
     assert chunks[-1].type == LLMStreamChunkType.DONE
     assert chunks[-1].usage == {}

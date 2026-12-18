@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Optional
+from typing import Any
 
 from .scenario import ModelResponse
 
@@ -14,7 +14,7 @@ class _HTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, owner: "FakeModelServer"):
+    def __init__(self, address, owner: FakeModelServer):
         super().__init__(address, _Handler)
         self.owner = owner
 
@@ -27,8 +27,8 @@ class FakeModelServer:
         self._next_index = 0
         self._requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
-        self._server: Optional[_HTTPServer] = None
-        self._thread: Optional[threading.Thread] = None
+        self._server: _HTTPServer | None = None
+        self._thread: threading.Thread | None = None
 
     def start(self) -> str:
         self._server = _HTTPServer(("127.0.0.1", 0), self)
@@ -55,9 +55,7 @@ class FakeModelServer:
         with self._lock:
             return [dict(body) for body in self._requests]
 
-    def next_response(
-        self, body: dict[str, Any]
-    ) -> tuple[Optional[ModelResponse], int]:
+    def next_response(self, body: dict[str, Any]) -> tuple[ModelResponse | None, int]:
         with self._lock:
             self._requests.append(body)
             number = len(self._requests)
@@ -184,7 +182,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def _write_sse(self, payload: dict[str, Any]) -> None:
-        data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+        data = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
         self.wfile.write(data)
 
 

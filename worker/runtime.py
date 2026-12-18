@@ -6,7 +6,8 @@ import logging
 import signal
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .client import AgentLabClient
 from .config import WorkerConfig
@@ -143,9 +144,7 @@ class WorkerRuntime:
                 return
             except AgentLabUnavailable as exc:
                 if attempt >= self._complete_attempts:
-                    raise WorkerFatalError(
-                        f"任务 {task.task_id} 提交失败: {exc}"
-                    ) from exc
+                    raise WorkerFatalError(f"任务 {task.task_id} 提交失败: {exc}") from exc
                 delay = self._retry_delay * (2 ** (attempt - 1))
                 logger.warning(
                     "任务 %s 提交失败（第 %s 次）: %s",

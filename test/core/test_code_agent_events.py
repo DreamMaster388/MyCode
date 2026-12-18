@@ -1,7 +1,8 @@
 """CodeAgent 工具与错误事件契约（Seam B）。"""
+
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
-from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -33,9 +34,7 @@ class _ToolThenAnswerLLM:
             yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="先看看")
             yield LLMStreamChunk(
                 type=LLMStreamChunkType.DONE,
-                tool_calls=[
-                    ToolCall(id="call-1", name="Echo", arguments='{"path": "a.txt"}')
-                ],
+                tool_calls=[ToolCall(id="call-1", name="Echo", arguments='{"path": "a.txt"}')],
                 usage={"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
             )
         else:
@@ -124,8 +123,7 @@ def test_tool_call_emits_start_before_finish_with_full_payload():
     assert events.index(starts[0]) < events.index(finishes[0])
     assert tool.calls == 1
 
-    tool_messages = [m for m in agent.history_manager.get_history()
-                     if m.role == "tool"]
+    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
     assert tool_messages[-1].content == "工具结果"
 
 

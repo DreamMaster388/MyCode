@@ -1,4 +1,5 @@
 """普通摘要生成契约（Seam 1：ContextSummarizer 公开方法）。"""
+
 from agents.context.summary import ContextSummarizer
 from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse
@@ -175,15 +176,13 @@ def test_normal_summary_preserves_empty_usage_dict():
 def test_normal_summary_does_not_mutate_input():
     compression = _compression()
     snapshot = [
-        (message.id, message.role, message.content, message.tool_call_id)
-        for message in compression
+        (message.id, message.role, message.content, message.tool_call_id) for message in compression
     ]
 
     _summarizer(_FakeLLM()).summarize(compression)
 
     assert [
-        (message.id, message.role, message.content, message.tool_call_id)
-        for message in compression
+        (message.id, message.role, message.content, message.tool_call_id) for message in compression
     ] == snapshot
 
 
@@ -211,9 +210,7 @@ def test_incremental_summary_prompt_success_and_usage():
         usage={"input_tokens": 20, "output_tokens": 8, "total_tokens": 28},
     )
 
-    outcome = _summarizer(llm).summarize_incremental(
-        _previous(), _incremental_compression()
-    )
+    outcome = _summarizer(llm).summarize_incremental(_previous(), _incremental_compression())
 
     assert outcome.mode == "incremental"
     assert outcome.degraded is False
@@ -244,17 +241,13 @@ def test_incremental_summary_prompt_success_and_usage():
 def test_incremental_summary_degrades_on_exception_and_keeps_previous():
     llm = _FakeLLM(error=RuntimeError("boom"))
 
-    outcome = _summarizer(llm).summarize_incremental(
-        _previous(), _incremental_compression()
-    )
+    outcome = _summarizer(llm).summarize_incremental(_previous(), _incremental_compression())
 
     assert outcome.mode == "incremental"
     assert outcome.degraded is True
     assert outcome.usage is None
     assert "boom" in outcome.error
-    assert outcome.message.content.startswith(
-        "旧摘要内容 [id=0]\n\n" + INCREMENTAL_DEGRADED_HEADER
-    )
+    assert outcome.message.content.startswith("旧摘要内容 [id=0]\n\n" + INCREMENTAL_DEGRADED_HEADER)
     assert "- [user] id=6" in outcome.message.content
     assert "- [assistant] id=7" in outcome.message.content
     assert "- [tool] id=8" in outcome.message.content
@@ -266,9 +259,7 @@ def test_incremental_summary_degrades_on_blank_content_and_keeps_usage():
     usage = {"input_tokens": 9, "output_tokens": 0, "total_tokens": 9}
     llm = _FakeLLM(content=" \n ", usage=usage)
 
-    outcome = _summarizer(llm).summarize_incremental(
-        _previous(), _incremental_compression()
-    )
+    outcome = _summarizer(llm).summarize_incremental(_previous(), _incremental_compression())
 
     assert outcome.degraded is True
     assert outcome.usage == usage
@@ -277,9 +268,7 @@ def test_incremental_summary_degrades_on_blank_content_and_keeps_usage():
 
 
 def test_incremental_summary_without_llm_degrades():
-    outcome = _summarizer().summarize_incremental(
-        _previous(), _incremental_compression()
-    )
+    outcome = _summarizer().summarize_incremental(_previous(), _incremental_compression())
 
     assert outcome.degraded is True
     assert outcome.usage is None
@@ -291,9 +280,7 @@ def test_incremental_summary_without_llm_degrades():
 def test_incremental_summary_strips_duplicate_header():
     llm = _FakeLLM(content=HEADER + "\n## 当前任务\n- 要点 [id=6]")
 
-    outcome = _summarizer(llm).summarize_incremental(
-        _previous(), _incremental_compression()
-    )
+    outcome = _summarizer(llm).summarize_incremental(_previous(), _incremental_compression())
 
     assert outcome.message.content.count(HEADER) == 1
     assert "## 当前任务" in outcome.message.content
@@ -328,9 +315,7 @@ def test_incremental_summary_does_not_mutate_inputs():
 
     _summarizer(_FakeLLM()).summarize_incremental(previous, compression)
 
-    assert [
-        (message.id, message.role, message.content) for message in compression
-    ] == snapshot
+    assert [(message.id, message.role, message.content) for message in compression] == snapshot
     assert (
         previous.id,
         previous.role,
