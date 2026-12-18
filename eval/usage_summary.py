@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agents.context.usage import CATEGORY_KEYS
+from agents.context.usage_tracker import CATEGORY_KEYS
 
 
 def empty_context_usage() -> dict[str, Any]:

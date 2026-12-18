@@ -215,3 +215,59 @@ def test_any_round_without_usage_marks_cache_unavailable():
 
     assert meta["total_steps"] == 2
     assert meta["cache_hit_available"] is False
+
+
+# ======================================================== 连续两次 run ====
+# 运行用量是运行级状态：同一 agent 的两次 run 统计互不串味。
+
+
+def test_two_consecutive_runs_keep_independent_totals():
+    llm = _FakeLLM(
+        [
+            [_done(_usage(100, 20, 40))],
+            [_done(_usage(7, 3, 0))],
+        ]
+    )
+    agent = CodeAgent(
+        name="acceptance",
+        llm=llm,
+        config=_config(),
+        tool_registry=ToolRegistry(),
+        max_steps=6,
+    )
+
+    _, first = _run(agent)
+    first = dict(first)
+    _, second = _run(agent)
+    second = dict(second)
+
+    assert first["input_tokens"] == 100
+    assert first["output_tokens"] == 20
+    assert first["total_tokens"] == 120
+    assert first["cached_tokens"] == 40
+    assert second["input_tokens"] == 7
+    assert second["output_tokens"] == 3
+    assert second["total_tokens"] == 10
+    assert second["cached_tokens"] == 0
+    assert first["cached_tokens"] != second["cached_tokens"]
+
+
+def test_second_run_context_usage_is_independent_of_first():
+    llm = _FakeLLM(
+        [
+            [_done(_usage(100, 20, 40))],
+            [_done(_usage(50, 10, 0))],
+        ]
+    )
+    agent = CodeAgent(
+        name="acceptance",
+        llm=llm,
+        config=_config(),
+        tool_registry=ToolRegistry(),
+        max_steps=6,
+    )
+
+    _, _ = _run(agent)
+    _, second = _run(agent)
+
+    assert sum(second["context_usage"]["categories"].values()) == 50
