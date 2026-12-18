@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config
+from agents.core.streaming import StreamEvent, StreamEventType
 from eval import container_runner
 
 
@@ -26,17 +27,7 @@ class _FakeSandbox:
 
 class _FakeAgent:
     def __init__(self):
-        self.diagnostics = {
-            "tool_calls": {},
-            "bash_calls": 0,
-            "test_runs": 0,
-            "unknown_tools": 0,
-            "tool_errors": 0,
-            "edited_files": set(),
-        }
-
-    def run(self, text):
-        return RunResult(
+        result = RunResult(
             final_text="done",
             status=RunStatus.SUCCESS,
             steps=0,
@@ -44,6 +35,12 @@ class _FakeAgent:
             usage=RunUsage(),
             context_usage={"categories": {}, "tools": {}, "summary_calls": 0},
         )
+        self._events = [
+            StreamEvent.create(StreamEventType.AGENT_FINISH, "WorkerAgent", result=result)
+        ]
+
+    def stream_run(self, text, **kwargs):
+        yield from self._events
 
 
 def test_worker_entry_runs_single_instance(monkeypatch):

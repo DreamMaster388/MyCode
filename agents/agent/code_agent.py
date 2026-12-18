@@ -247,7 +247,7 @@ class CodeAgent(Agent):
                         self.name,
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
-                        result=result.model_text,
+                        result=result,
                         step=step,
                     )
                 else:
@@ -257,7 +257,7 @@ class CodeAgent(Agent):
                         self.name,
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
-                        result=result.model_text,
+                        result=result,
                         step=step,
                     )
                     self._log(
