@@ -7,6 +7,7 @@ from .message import Message
 
 if TYPE_CHECKING:
     from ..tools.registry import ToolRegistry
+    from ..tools.result import ToolCallResult
 
 
 class Agent(ABC):
@@ -208,38 +209,28 @@ class Agent(ABC):
 
         return converted
 
-    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> str:
-        """执行工具调用并返回字符串结果
+    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> "ToolCallResult":
+        """执行工具调用并返回结构化的调用结果
 
         Args:
             tool_name: 工具名称
             arguments: 工具参数
 
         Returns:
-            工具执行结果（字符串格式）
+            ToolCallResult: 含状态、已渲染的模型可见文本与失败原因
         """
+        from ..tools.result import ToolCallResult
+
         if not self.tool_registry:
-            return "❌ 错误：未配置工具注册表"
+            return ToolCallResult.for_no_registry()
 
         tool = self.tool_registry.get_tool(tool_name)
         if not tool:
-            return f"❌ 错误：未找到工具 '{tool_name}'"
+            return ToolCallResult.for_unknown_tool(tool_name)
 
         try:
             typed_arguments = self._convert_parameter_types(tool_name, arguments)
             response = self.tool_registry.execute_tool(tool_name, typed_arguments)
-
-            # 根据状态添加前缀
-            from ..tools.response import ToolStatus
-
-            if response.status == ToolStatus.ERROR:
-                error_code = (
-                    response.error_info.get("code", "UNKNOWN") if response.error_info else "UNKNOWN"
-                )
-                return f"❌ 错误 [{error_code}]: {response.text}"
-            elif response.status == ToolStatus.PARTIAL:
-                return f"⚠️ 部分成功: {response.text}"
-
-            return response.text
+            return ToolCallResult.from_response(response)
         except Exception as e:
-            return f"❌ 工具调用失败：{e}"
+            return ToolCallResult.for_exception(e)

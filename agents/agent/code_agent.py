@@ -9,6 +9,7 @@ from ..core.llm import HelloAgentsLLM
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
+from ..tools.result import ToolCallResult
 from .run import RunUsage
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
@@ -23,6 +24,7 @@ DEFAULT_CODEC_SYSTEM_PROMPT = (
 if TYPE_CHECKING:
     from ..context.builder import ContextBuildResult
     from ..tools.registry import ToolRegistry
+    from ..tools.result import ToolCallResult
 
 
 class CodeAgent(Agent):
@@ -207,41 +209,10 @@ class CodeAgent(Agent):
                 tool_name = tc.name
                 try:
                     arg = json.loads(tc.arguments)
+                    result: ToolCallResult | None = None
                 except Exception as e:
                     arg = {}
-                    result = f"[出错] 工具参数格式错误: {e}"
-                    yield StreamEvent.create(
-                        StreamEventType.TOOL_CALL_START,
-                        self.name,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        args=arg,
-                        step=step,
-                    )
-                    self._log(
-                        "tool_call",
-                        {"tool_name": tool_name, "tool_call_id": tool_call_id, "args": arg},
-                        step=step,
-                        run=run_index,
-                    )
-                    self._log(
-                        "tool_result",
-                        {"tool_name": tool_name, "tool_call_id": tool_call_id, "result": result},
-                        step=step,
-                        run=run_index,
-                    )
-                    yield StreamEvent.create(
-                        StreamEventType.TOOL_CALL_FINISH,
-                        self.name,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        result=result,
-                        step=step,
-                    )
-                    self._record_llm_message(
-                        {"role": "tool", "tool_call_id": tool_call_id, "content": result}
-                    )
-                    continue
+                    result = ToolCallResult.for_invalid_arguments(e)
 
                 yield StreamEvent.create(
                     StreamEventType.TOOL_CALL_START,
@@ -257,23 +228,52 @@ class CodeAgent(Agent):
                     step=step,
                     run=run_index,
                 )
-                result = self._execute_tool_call(tool_name, arg)
-                yield StreamEvent.create(
-                    StreamEventType.TOOL_CALL_FINISH,
-                    self.name,
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    result=result,
-                    step=step,
-                )
-                self._log(
-                    "tool_result",
-                    {"tool_name": tool_name, "tool_call_id": tool_call_id, "result": result},
-                    step=step,
-                    run=run_index,
-                )
+                # 参数解析失败时不执行工具：trace 仍先写结果再发完成事件（既有顺序）
+                if result is not None:
+                    self._log(
+                        "tool_result",
+                        {
+                            "tool_name": tool_name,
+                            "tool_call_id": tool_call_id,
+                            "result": result.model_text,
+                        },
+                        step=step,
+                        run=run_index,
+                    )
+                    yield StreamEvent.create(
+                        StreamEventType.TOOL_CALL_FINISH,
+                        self.name,
+                        tool_call_id=tool_call_id,
+                        tool_name=tool_name,
+                        result=result.model_text,
+                        step=step,
+                    )
+                else:
+                    result = self._execute_tool_call(tool_name, arg)
+                    yield StreamEvent.create(
+                        StreamEventType.TOOL_CALL_FINISH,
+                        self.name,
+                        tool_call_id=tool_call_id,
+                        tool_name=tool_name,
+                        result=result.model_text,
+                        step=step,
+                    )
+                    self._log(
+                        "tool_result",
+                        {
+                            "tool_name": tool_name,
+                            "tool_call_id": tool_call_id,
+                            "result": result.model_text,
+                        },
+                        step=step,
+                        run=run_index,
+                    )
                 self._record_llm_message(
-                    {"role": "tool", "tool_call_id": tool_call_id, "content": result}
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": result.model_text,
+                    }
                 )
 
             # 5) token 预算检查（步数上限由 while 条件处理）

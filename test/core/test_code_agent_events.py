@@ -139,6 +139,141 @@ def test_unparsable_arguments_still_form_a_tool_event():
     assert "工具参数格式错误" in finishes[0].data["result"]
 
 
+class _PartialTool(Tool):
+    def __init__(self):
+        super().__init__("Echo", "部分成功")
+        self.calls = 0
+
+    def run(self, parameters):
+        self.calls += 1
+        return ToolResponse.partial("截断了")
+
+    def get_parameters(self):
+        return []
+
+
+class _FailingTool(Tool):
+    def __init__(self):
+        super().__init__("Echo", "返回错误响应")
+        self.calls = 0
+
+    def run(self, parameters):
+        self.calls += 1
+        return ToolResponse.error(code="INVALID_PARAM", message="参数不对")
+
+    def get_parameters(self):
+        return []
+
+
+class _TraceRecorder:
+    def __init__(self):
+        self.events = []
+
+    def log_event(self, event, payload, step=None):
+        self.events.append((event, payload, step))
+
+    def finalize(self):
+        pass
+
+
+class _OneCallLLM:
+    model = "fake-model"
+
+    def __init__(self, tool_name: str = "Echo"):
+        self._round = 0
+        self._tool_name = tool_name
+
+    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        if self._round == 0:
+            self._round += 1
+            yield LLMStreamChunk(
+                type=LLMStreamChunkType.DONE,
+                tool_calls=[
+                    ToolCall(id="call-1", name=self._tool_name, arguments='{"path": "a.txt"}')
+                ],
+            )
+        else:
+            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
+            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
+
+
+def _render_three_places(llm, tool=None, registry_tools=()):
+    """跑一次主循环，返回（完成事件文本, 历史 tool 消息文本, Trace 工具结果文本）。"""
+    registry = ToolRegistry()
+    if tool is not None:
+        registry.register_tool(tool)
+    for extra in registry_tools:
+        registry.register_tool(extra)
+    agent = CodeAgent(
+        name="event-check",
+        llm=llm,
+        config=_config(),
+        tool_registry=registry,
+        max_steps=2,
+    )
+    recorder = _TraceRecorder()
+    agent.trace_logger = recorder
+
+    events = list(agent.stream_run("go"))
+
+    finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
+    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    trace = [payload for name, payload, _ in recorder.events if name == "tool_result"]
+    return finishes[0].data["result"], tool_messages[-1].content, trace[-1]["result"]
+
+
+def test_three_consumers_share_identical_text_on_success():
+    text = _render_three_places(_OneCallLLM(), _EchoTool())
+
+    assert text == ("工具结果", "工具结果", "工具结果")
+
+
+def test_three_consumers_share_identical_text_on_partial():
+    text = _render_three_places(_OneCallLLM(), _PartialTool())
+
+    assert text == ("⚠️ 部分成功: 截断了",) * 3
+
+
+def test_three_consumers_share_identical_text_on_tool_error():
+    text = _render_three_places(_OneCallLLM(), _FailingTool())
+
+    assert text == ("❌ 错误 [INVALID_PARAM]: 参数不对",) * 3
+
+
+def test_three_consumers_share_identical_text_on_unknown_tool():
+    text = _render_three_places(_OneCallLLM("Missing"), _EchoTool())
+
+    assert text == ("❌ 错误：未找到工具 'Missing'",) * 3
+
+
+def test_three_consumers_share_identical_text_on_unparsable_arguments():
+    text = _render_three_places(_BadArgumentsLLM(), _EchoTool())
+
+    assert len(set(text)) == 1
+    assert text[0].startswith("[出错] 工具参数格式错误: ")
+
+
+def test_missing_registry_renders_same_text_everywhere():
+    agent = CodeAgent(
+        name="event-check",
+        llm=_OneCallLLM(),
+        config=_config(),
+        tool_registry=None,
+        max_steps=2,
+    )
+    recorder = _TraceRecorder()
+    agent.trace_logger = recorder
+
+    events = list(agent.stream_run("go"))
+
+    finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
+    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    trace = [payload for name, payload, _ in recorder.events if name == "tool_result"]
+    assert finishes[0].data["result"] == "❌ 错误：未配置工具注册表"
+    assert tool_messages[-1].content == "❌ 错误：未配置工具注册表"
+    assert trace[-1]["result"] == "❌ 错误：未配置工具注册表"
+
+
 def test_llm_failure_emits_error_then_finishes_with_error_status():
     agent = _agent(_ExplodingLLM())
 
