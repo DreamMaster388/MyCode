@@ -2,13 +2,14 @@ import json
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Optional
 
-from ..context.usage import ContextUsageTracker
+from ..context.usage_tracker import ContextUsageTracker
 from ..core.agent import Agent
 from ..core.app_config import Config
 from ..core.llm import HelloAgentsLLM
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
+from .run import RunUsage
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
     "You are a coding assistant operating in the user's local working directory. "
@@ -56,7 +57,6 @@ class CodeAgent(Agent):
         self.max_steps = max_steps
         self.max_run_tokens = max_run_tokens
         self._run_index = 0
-        self._usage_tracker = ContextUsageTracker()
 
     # ------------- 主循环 -------------
     def run(self, input_text: str, **kwargs) -> str:
@@ -82,7 +82,8 @@ class CodeAgent(Agent):
         self._run_index += 1
         run_index = self._run_index
         session_started = datetime.now()
-        self._usage_tracker = ContextUsageTracker()
+        run_usage = RunUsage()
+        tracker = ContextUsageTracker()
 
         schemas = self._build_tool_schemas()
 
@@ -92,40 +93,13 @@ class CodeAgent(Agent):
         final_text = ""
         status = "success"
         step = 0
-        tokens_used = 0
-        input_tokens = 0
-        output_tokens = 0
-        cached_tokens = 0
-        cache_available = True
-        usage_rounds = 0
-
-        def _absorb(u: dict[str, Any] | None) -> None:
-            """把一次真实模型调用的 usage 计入本次 run 的总量与缓存可用性。
-
-            空 dict 表示调用发生了但供应商没回 usage：token 记 0、缓存置不可用。
-            None 表示没有发生真实调用（如收尾通道全部失败），直接跳过。
-            """
-            nonlocal tokens_used, input_tokens, output_tokens, cached_tokens
-            nonlocal cache_available, usage_rounds
-            if u is None:
-                return
-            if not u:
-                cache_available = False
-                return
-            usage_rounds += 1
-            tokens_used += u.get("total_tokens", 0) or 0
-            input_tokens += u.get("input_tokens", 0) or 0
-            output_tokens += u.get("output_tokens", 0) or 0
-            cached_tokens += u.get("cache_hit_tokens", 0) or 0
-            if not u.get("cache_hit_available", False):
-                cache_available = False
 
         def _consume_summary(outcome, summary_step: int) -> None:
             """消费构建结果里的摘要结果：记账并写 trace。"""
             if outcome is None:
                 return
-            _absorb(outcome.usage)
-            self._usage_tracker.record_summary_call(outcome.usage)
+            run_usage.record(outcome.usage)
+            tracker.record_summary_call(outcome.usage)
             self._log(
                 "summary",
                 {
@@ -147,13 +121,13 @@ class CodeAgent(Agent):
             content_parts: list[str] = []
             reasoning_parts: list[str] = []
             final_calls: list[ToolCall] = []
-            usage = {}
+            round_usage: dict[str, Any] = {}
 
             # 1) 调用 LLM（Function Calling）：上下文每次由 builder 构建
             try:
                 built = self.context_builder.build(self.system_prompt)
                 request_messages = built.messages
-                self._usage_tracker.begin_request(request_messages, built.labels, schemas)
+                tracker.begin_request(request_messages, built.labels, schemas)
                 _consume_summary(built.summary, step)
                 for chunk in self.llm.stream_invoke_with_tools(
                     messages=request_messages, tools=schemas, tool_choice="auto", **kwargs
@@ -176,9 +150,9 @@ class CodeAgent(Agent):
                         )
                     elif chunk.type == LLMStreamChunkType.DONE:
                         final_calls = chunk.tool_calls or []
-                        usage = chunk.usage or {}
+                        round_usage = chunk.usage or {}
             except Exception as e:
-                self._usage_tracker.abort_request()
+                tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
                 status = "error"
                 yield StreamEvent.create(
@@ -191,26 +165,26 @@ class CodeAgent(Agent):
 
             content = "".join(content_parts)
             reasoning_content = "".join(reasoning_parts)
-            _absorb(usage)
+            run_usage.record(round_usage)
 
             # 计量：模型成功返回后，用其精确输入 token 校准历史计量基线。
             # 此刻历史即本次请求回放的历史 + 当前用户输入（system 提示词不在历史中，
             # 因此 prompt_tokens 是略偏保守的上界）
-            prompt_tokens = (usage or {}).get("prompt_tokens")
+            prompt_tokens = (round_usage or {}).get("prompt_tokens")
             if isinstance(prompt_tokens, int) and prompt_tokens > 0:
                 self.context_builder.record_prompt_tokens(built, prompt_tokens)
-                self._usage_tracker.commit_request(prompt_tokens)
+                tracker.commit_request(prompt_tokens)
             else:
-                self._usage_tracker.commit_request(None)
+                tracker.commit_request(None)
             for tool_call in final_calls:
-                self._usage_tracker.count_tool_call(tool_call.name)
+                tracker.count_tool_call(tool_call.name)
 
             self._log(
                 "model_output",
                 {
                     "content": content,
                     "tool_calls": len(final_calls) if final_calls else 0,
-                    "usage": usage or {},
+                    "usage": round_usage or {},
                     "reasoning_content": reasoning_content,
                 },
                 step=step,
@@ -303,34 +277,31 @@ class CodeAgent(Agent):
                 )
 
             # 5) token 预算检查（步数上限由 while 条件处理）
-            if self._budget_exhausted(tokens_used):
-                final_text, conclude_usage, conclude_summary = self._conclude(
-                    schemas, step, run_index, **kwargs
+            if self._budget_exhausted(run_usage.total_tokens):
+                final_text, conclude_built = self._conclude(
+                    schemas, step, run_index, run_usage, tracker, **kwargs
                 )
-                _absorb(conclude_usage)
-                _consume_summary(conclude_summary.summary, step + 1)
+                _consume_summary(conclude_built.summary, step + 1)
                 status = "budget"
                 break
         else:
             # while 未 break，达到最大步数
-            final_text, conclude_usage, conclude_summary = self._conclude(
-                schemas, step, run_index, **kwargs
+            final_text, conclude_built = self._conclude(
+                schemas, step, run_index, run_usage, tracker, **kwargs
             )
-            _absorb(conclude_usage)
-            _consume_summary(conclude_summary.summary, step + 1)
+            _consume_summary(conclude_built.summary, step + 1)
             status = "max_steps"
 
         # ------------ 运行结束 -------------
         # 保存到历史：final_text 是本次运行的最后一条消息（id 最后）
         self._record_llm_message({"role": "assistant", "content": final_text})
-        self._session_metadata["context_usage"] = self._usage_tracker.to_dict()
+        self._session_metadata["context_usage"] = tracker.to_dict()
         self._session_metadata["total_steps"] = step
-        self._session_metadata["total_tokens"] = tokens_used
-        self._session_metadata["input_tokens"] = input_tokens
-        self._session_metadata["output_tokens"] = output_tokens
-        self._session_metadata["cached_tokens"] = cached_tokens
-        # 没有任何一轮带 usage（或某一轮缺缓存字段）都视为不可用，避免把"没采到"误读成"命中 0"。
-        self._session_metadata["cache_hit_available"] = bool(cache_available and usage_rounds > 0)
+        self._session_metadata["total_tokens"] = run_usage.total_tokens
+        self._session_metadata["input_tokens"] = run_usage.input_tokens
+        self._session_metadata["output_tokens"] = run_usage.output_tokens
+        self._session_metadata["cached_tokens"] = run_usage.cached_tokens
+        self._session_metadata["cache_hit_available"] = run_usage.cache_hit_available
         self._session_metadata["duration_seconds"] = (
             datetime.now() - session_started
         ).total_seconds()
@@ -340,10 +311,10 @@ class CodeAgent(Agent):
             {
                 "duration": (datetime.now() - session_started).total_seconds(),
                 "total_steps": step,
-                "total_tokens": tokens_used,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cached_tokens": cached_tokens,
+                "total_tokens": run_usage.total_tokens,
+                "input_tokens": run_usage.input_tokens,
+                "output_tokens": run_usage.output_tokens,
+                "cached_tokens": run_usage.cached_tokens,
                 "status": status,
             },
             step=step,
@@ -366,8 +337,14 @@ class CodeAgent(Agent):
     )
 
     def _conclude(
-        self, schemas, step, run_index, **kwargs
-    ) -> "tuple[str, dict[str, Any] | None, ContextBuildResult]":
+        self,
+        schemas,
+        step,
+        run_index,
+        run_usage: RunUsage,
+        tracker: ContextUsageTracker,
+        **kwargs,
+    ) -> "tuple[str, ContextBuildResult]":
         """在预算耗尽或达到最大步数时，收敛为纯文本最终结论。
 
         三层防线：
@@ -377,9 +354,8 @@ class CodeAgent(Agent):
         3. 降级 invoke：无工具/不支持 none 时用普通调用（收尾指令仍在）。
 
         绝不返回消息列表或原始调用段，最终兜底为确定性提示。
-        返回 (文本, usage, 本次构建结果)：收尾调用是真实花费，调用方需把 usage
-        计入本次 run 的总量，并按原顺序消费构建结果里的摘要结果；主/降级通道都
-        失败、没有真实调用时 usage 为 None（不参与记账）。
+        收尾调用是真实花费：成功时把它的 usage 记入传入的 run_usage 与 tracker。
+        返回 (文本, 本次构建结果)，调用方按原顺序消费构建结果里的摘要结果。
         """
         # 上下文仍由 builder 构建，收尾指令只是本次请求的临时尾巴（不入历史）
         built = self.context_builder.build(
@@ -392,14 +368,13 @@ class CodeAgent(Agent):
         def _commit(resp) -> dict[str, Any]:
             usage = resp.usage or {}
             prompt_tokens = usage.get("prompt_tokens")
-            self._usage_tracker.commit_request(
-                prompt_tokens if isinstance(prompt_tokens, int) else None
-            )
+            tracker.commit_request(prompt_tokens if isinstance(prompt_tokens, int) else None)
+            run_usage.record(usage)
             return usage
 
         # 主通道：保留工具但强制 tool_choice="none"
         if schemas:
-            self._usage_tracker.begin_request(final_messages, labels, schemas)
+            tracker.begin_request(final_messages, labels, schemas)
             try:
                 resp = self.llm.invoke_with_tools(
                     messages=final_messages, tools=schemas, tool_choice="none", **kwargs
@@ -417,12 +392,12 @@ class CodeAgent(Agent):
                         step=step + 1,
                         run=run_index,
                     )
-                    return text, usage, built
+                    return text, built
             except Exception:
                 pass
 
         # 降级：无工具/不支持 none 时用普通 invoke
-        self._usage_tracker.begin_request(final_messages, labels, None)
+        tracker.begin_request(final_messages, labels, None)
         try:
             resp = self.llm.invoke(final_messages, **kwargs)
             text = (resp.content or "").strip()
@@ -438,14 +413,14 @@ class CodeAgent(Agent):
                     step=step + 1,
                     run=run_index,
                 )
-                return text, usage, built
+                return text, built
         except Exception:
             pass
 
         # 确定性兜底（主/降级通道都失败，没有真实调用，不产生 usage）
-        self._usage_tracker.abort_request()
+        tracker.abort_request()
         fallback = f"[已达到最大步数 max_steps={self.max_steps}，请告诉我是否继续。]"
-        return fallback, None, built
+        return fallback, built
 
     # -------------------- 预算辅助 --------------------
 

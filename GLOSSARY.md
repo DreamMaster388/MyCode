@@ -100,6 +100,24 @@
 
 避免使用：构建快照、上下文包、ContextPacket（旧 GSSC 模型）。
 
+## 调用 usage
+
+供应商在一次真实模型调用里返回的用量字典（适配器解析后的 `input_tokens`、`output_tokens`、`total_tokens`、`cache_hit_tokens`、`cache_hit_available`）。空 dict 表示调用发生了但供应商没回 usage；`None` 表示没有发生真实调用。
+
+避免使用：usage（裸称，会与运行用量、上下文用量归因混淆）。
+
+## 运行用量（RunUsage）
+
+`agents/agent/run.py` 的 `RunUsage`，一次 `stream_run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，对外只通过 `_session_metadata` 的扁平键与 `session_end` 事件体现。
+
+避免使用：用量统计（裸称，与 `ContextUsageTracker` 混淆）、token 计数。
+
+## 上下文用量归因（ContextUsageTracker）
+
+`agents/context/usage_tracker.py` 的 `ContextUsageTracker`，把每次请求的真实输入 token 用最大余数法按长度份额分到类别与工具上，输出 `context_usage`。只处理输入 token 的分布，不参与运行总量的记账；同样是运行级状态，每次 run 新建。
+
+避免使用：用量统计（裸称）、上下文用量（裸称，容易被当作运行总量）。
+
 ## 尾部估算
 
 锚点之后、在实际发送视图（pruner 裁剪 + summary 遮蔽后）中出现的新增消息，加上本次 `extra_messages`，按实际发送 payload 的字符数 / 4 和 UTF-8 字节数 / 4 分别向上取整得到的两个 token 估算。
