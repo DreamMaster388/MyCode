@@ -84,9 +84,21 @@
 
 ## 锚点
 
-最近一次主循环成功请求的真实 `prompt_tokens`，以及该次 build 实际发送视图的最大消息 id；clear/load 后清空。摘要触发判断以锚点为已知总量，只估算其后的新增消息。
+最近一次主循环成功请求的真实 `prompt_tokens`，以及该次 build 结束时 history 快照的最大消息 id（空 history 为 -1）；clear/load 后清空。摘要触发判断以锚点为已知总量，只估算其后的新增消息。`record_prompt_tokens(result, prompt_tokens)` 从构建结果读取边界与历史版本，版本不匹配时忽略本次记录。
 
 避免使用：基线（与旧的 `_history_token_count` 混淆）、计量起点。
+
+## 历史版本
+
+`HistoryManager.revision` 的当前值，只在 clear/load 时递增；每次 build 把结束时的 revision 写进 `ContextBuildResult.history_revision`，用于判断构建结果与当前历史是否同源、锚点是否失效。
+
+避免使用：版本号（单独称，会与消息 id 混淆）、revision（裸称）。
+
+## 上下文构建结果
+
+一次 `ContextBuilder.build()` 的完整独立返回：`ContextBuildResult`，冻结 dataclass，含 `messages`、`labels`、`summary`、`history_revision`、`history_max_id`。调用方只消费这个结果，不再读取构建器的内部状态（已删除 `take_*()`）。摘要结果随本次 build 返回，无摘要时为 `None`。
+
+避免使用：构建快照、上下文包、ContextPacket（旧 GSSC 模型）。
 
 ## 尾部估算
 
