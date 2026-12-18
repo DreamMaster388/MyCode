@@ -15,6 +15,8 @@ from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
 from agents.tools.registry import ToolRegistry
+from agents.tools.response import ToolStatus
+from agents.tools.result import ToolCallFailure
 
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import DockerSandbox
@@ -54,7 +56,7 @@ class InstrumentedCodeAgent(CodeAgent):
             "edited_files": set(),
         }
 
-    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]):
         diag = self.diagnostics
         key = (tool_name or "").strip()
         diag["tool_calls"][key] = diag["tool_calls"].get(key, 0) + 1
@@ -70,9 +72,9 @@ class InstrumentedCodeAgent(CodeAgent):
                 diag["edited_files"].add(path)
 
         result = super()._execute_tool_call(tool_name, arguments)
-        if "未找到工具" in result:
+        if result.failure is ToolCallFailure.UNKNOWN_TOOL:
             diag["unknown_tools"] += 1
-        if result.startswith("❌"):
+        if result.status is ToolStatus.ERROR:
             diag["tool_errors"] += 1
         return result
 
