@@ -1,6 +1,7 @@
 """摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.stream_run）。"""
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
@@ -139,6 +140,20 @@ def _run(agent):
     return events, agent._session_metadata
 
 
+def _anchor(agent: CodeAgent, prompt_tokens: int, history_max_id: int) -> None:
+    """直接构造构建结果来建立初始锚点。"""
+    agent.context_builder.record_prompt_tokens(
+        ContextBuildResult(
+            messages=[],
+            labels=[],
+            summary=None,
+            history_revision=agent.history_manager.revision,
+            history_max_id=history_max_id,
+        ),
+        prompt_tokens,
+    )
+
+
 def test_summary_usage_is_counted_in_run_totals(capsys):
     llm = _SummaryAwareLLM(
         summary_usage=_usage(7, 3, 2),
@@ -148,7 +163,7 @@ def test_summary_usage_is_counted_in_run_totals(capsys):
     recorder = _TraceRecorder()
     agent.trace_logger = recorder
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    _anchor(agent, 51, 5)
 
     _, meta = _run(agent)
 
@@ -175,7 +190,7 @@ def test_summary_empty_usage_marks_cache_unavailable():
     llm = _SummaryAwareLLM(summary_usage={}, main_usage=_usage(10, 1, 0))
     agent = _agent(llm)
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    _anchor(agent, 51, 5)
 
     _, meta = _run(agent)
 
@@ -194,7 +209,7 @@ def test_summary_without_real_usage_does_not_flip_cache_marker():
     recorder = _TraceRecorder()
     agent.trace_logger = recorder
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    _anchor(agent, 51, 5)
 
     _, meta = _run(agent)
 
@@ -219,7 +234,7 @@ def test_summary_usage_is_included_in_run_budget():
     )
     agent = _agent(llm, max_run_tokens=15)
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    _anchor(agent, 51, 5)
 
     events, meta = _run(agent)
 

@@ -20,6 +20,7 @@ DEFAULT_CODEC_SYSTEM_PROMPT = (
 
 
 if TYPE_CHECKING:
+    from ..context.builder import ContextBuildResult
     from ..tools.registry import ToolRegistry
 
 
@@ -119,9 +120,8 @@ class CodeAgent(Agent):
             if not u.get("cache_hit_available", False):
                 cache_available = False
 
-        def _consume_summary(summary_step: int) -> None:
-            """消费 builder 最近一次摘要结果：记账并写 trace。"""
-            outcome = self.context_builder.take_summary_outcome()
+        def _consume_summary(outcome, summary_step: int) -> None:
+            """消费构建结果里的摘要结果：记账并写 trace。"""
             if outcome is None:
                 return
             _absorb(outcome.usage)
@@ -151,10 +151,10 @@ class CodeAgent(Agent):
 
             # 1) 调用 LLM（Function Calling）：上下文每次由 builder 构建
             try:
-                request_messages = self.context_builder.build(self.system_prompt)
-                labels = self.context_builder.take_context_labels()
-                self._usage_tracker.begin_request(request_messages, labels, schemas)
-                _consume_summary(step)
+                built = self.context_builder.build(self.system_prompt)
+                request_messages = built.messages
+                self._usage_tracker.begin_request(request_messages, built.labels, schemas)
+                _consume_summary(built.summary, step)
                 for chunk in self.llm.stream_invoke_with_tools(
                     messages=request_messages, tools=schemas, tool_choice="auto", **kwargs
                 ):
@@ -198,7 +198,7 @@ class CodeAgent(Agent):
             # 因此 prompt_tokens 是略偏保守的上界）
             prompt_tokens = (usage or {}).get("prompt_tokens")
             if isinstance(prompt_tokens, int) and prompt_tokens > 0:
-                self.context_builder.record_prompt_tokens(prompt_tokens)
+                self.context_builder.record_prompt_tokens(built, prompt_tokens)
                 self._usage_tracker.commit_request(prompt_tokens)
             else:
                 self._usage_tracker.commit_request(None)
@@ -304,16 +304,20 @@ class CodeAgent(Agent):
 
             # 5) token 预算检查（步数上限由 while 条件处理）
             if self._budget_exhausted(tokens_used):
-                final_text, conclude_usage = self._conclude(schemas, step, run_index, **kwargs)
+                final_text, conclude_usage, conclude_summary = self._conclude(
+                    schemas, step, run_index, **kwargs
+                )
                 _absorb(conclude_usage)
-                _consume_summary(step + 1)
+                _consume_summary(conclude_summary.summary, step + 1)
                 status = "budget"
                 break
         else:
             # while 未 break，达到最大步数
-            final_text, conclude_usage = self._conclude(schemas, step, run_index, **kwargs)
+            final_text, conclude_usage, conclude_summary = self._conclude(
+                schemas, step, run_index, **kwargs
+            )
             _absorb(conclude_usage)
-            _consume_summary(step + 1)
+            _consume_summary(conclude_summary.summary, step + 1)
             status = "max_steps"
 
         # ------------ 运行结束 -------------
@@ -361,7 +365,9 @@ class CodeAgent(Agent):
         "不要输出任何工具调用语法（如 <tool_calls>），也不要试图继续调用工具。"
     )
 
-    def _conclude(self, schemas, step, run_index, **kwargs) -> "tuple[str, dict[str, Any] | None]":
+    def _conclude(
+        self, schemas, step, run_index, **kwargs
+    ) -> "tuple[str, dict[str, Any] | None, ContextBuildResult]":
         """在预算耗尽或达到最大步数时，收敛为纯文本最终结论。
 
         三层防线：
@@ -371,15 +377,17 @@ class CodeAgent(Agent):
         3. 降级 invoke：无工具/不支持 none 时用普通调用（收尾指令仍在）。
 
         绝不返回消息列表或原始调用段，最终兜底为确定性提示。
-        返回 (文本, usage)：收尾调用是真实花费，调用方需把 usage 计入本次 run 的总量；
-        主/降级通道都失败、没有真实调用时 usage 为 None（不参与记账）。
+        返回 (文本, usage, 本次构建结果)：收尾调用是真实花费，调用方需把 usage
+        计入本次 run 的总量，并按原顺序消费构建结果里的摘要结果；主/降级通道都
+        失败、没有真实调用时 usage 为 None（不参与记账）。
         """
         # 上下文仍由 builder 构建，收尾指令只是本次请求的临时尾巴（不入历史）
-        final_messages = self.context_builder.build(
+        built = self.context_builder.build(
             self.system_prompt,
             extra_messages=[{"role": "user", "content": self._CONCLUDE_INSTRUCTION}],
         )
-        labels = self.context_builder.take_context_labels()
+        final_messages = built.messages
+        labels = built.labels
 
         def _commit(resp) -> dict[str, Any]:
             usage = resp.usage or {}
@@ -409,7 +417,7 @@ class CodeAgent(Agent):
                         step=step + 1,
                         run=run_index,
                     )
-                    return text, usage
+                    return text, usage, built
             except Exception:
                 pass
 
@@ -430,14 +438,14 @@ class CodeAgent(Agent):
                     step=step + 1,
                     run=run_index,
                 )
-                return text, usage
+                return text, usage, built
         except Exception:
             pass
 
         # 确定性兜底（主/降级通道都失败，没有真实调用，不产生 usage）
         self._usage_tracker.abort_request()
         fallback = f"[已达到最大步数 max_steps={self.max_steps}，请告诉我是否继续。]"
-        return fallback, None
+        return fallback, None, built
 
     # -------------------- 预算辅助 --------------------
 

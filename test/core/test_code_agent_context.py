@@ -25,9 +25,11 @@ class _LongOutputTool(Tool):
 class _RecordingLLM:
     model = "fake-model"
 
-    def __init__(self):
+    def __init__(self, first_prompt_tokens=10, second_prompt_tokens=20):
         self.requests = []
         self._round = 0
+        self.first_prompt_tokens = first_prompt_tokens
+        self.second_prompt_tokens = second_prompt_tokens
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
         self.requests.append(list(messages))
@@ -36,14 +38,22 @@ class _RecordingLLM:
             yield LLMStreamChunk(
                 type=LLMStreamChunkType.DONE,
                 tool_calls=[ToolCall(id="call-1", name="LongOutput", arguments="{}")],
-                usage={"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
+                usage={
+                    "prompt_tokens": self.first_prompt_tokens,
+                    "completion_tokens": 1,
+                    "total_tokens": self.first_prompt_tokens + 1,
+                },
             )
         else:
             self._round += 1
             yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="done")
             yield LLMStreamChunk(
                 type=LLMStreamChunkType.DONE,
-                usage={"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
+                usage={
+                    "prompt_tokens": self.second_prompt_tokens,
+                    "completion_tokens": 2,
+                    "total_tokens": self.second_prompt_tokens + 2,
+                },
             )
 
     def invoke_with_tools(self, *args, **kwargs):
@@ -102,29 +112,41 @@ def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_agent_records_prompt_tokens_on_builder():
+def test_agent_records_prompt_tokens_on_builder(monkeypatch):
     registry = ToolRegistry()
     registry.register_tool(_LongOutputTool("ok"))
     config = Config(
         trace={"enabled": False},
         context={
-            "window": 30,
+            "window": 200,
             "compression_threshold": 0.5,
             "summary": {"enabled": True},
         },
     )
+    llm = _RecordingLLM(second_prompt_tokens=95)
     agent = CodeAgent(
         name="context-check",
-        llm=_RecordingLLM(),
+        llm=llm,
         tool_registry=registry,
         system_prompt="SYS",
         config=config,
         max_steps=3,
     )
+    recorded = []
+    original = agent.context_builder.record_prompt_tokens
+
+    def spy(result, prompt_tokens):
+        recorded.append((result, prompt_tokens))
+        original(result, prompt_tokens)
+
+    monkeypatch.setattr(agent.context_builder, "record_prompt_tokens", spy)
 
     list(agent.stream_run("run"))
 
-    assert agent.context_builder.should_summarize() is True
+    assert [tokens for _, tokens in recorded] == [10, 95]
+    assert [result.history_max_id for result, _ in recorded] == [0, 2]
+    result = agent.context_builder.build("SYS")
+    assert result.summary is not None
 
 
 def test_conclude_instruction_is_temporary_and_not_recorded():

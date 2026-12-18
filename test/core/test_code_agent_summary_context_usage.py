@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
@@ -134,7 +135,16 @@ def test_summary_message_and_call_are_separate_categories():
     llm = _SummaryLLM(summary_usage=_usage(40), main_usage=_usage(100))
     agent = _agent(llm, _summary_config())
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    agent.context_builder.record_prompt_tokens(
+        ContextBuildResult(
+            messages=[],
+            labels=[],
+            summary=None,
+            history_revision=agent.history_manager.revision,
+            history_max_id=5,
+        ),
+        51,
+    )
 
     agent.run("fix it")
     usage = agent._session_metadata["context_usage"]
@@ -151,7 +161,16 @@ def test_trigger_without_real_summary_call_counts_but_costs_zero():
     llm = _SummaryLLM(summary_error=RuntimeError("boom"), main_usage=_usage(100))
     agent = _agent(llm, _summary_config())
     _seed_history(agent)
-    agent.context_builder.record_prompt_tokens(51)
+    agent.context_builder.record_prompt_tokens(
+        ContextBuildResult(
+            messages=[],
+            labels=[],
+            summary=None,
+            history_revision=agent.history_manager.revision,
+            history_max_id=5,
+        ),
+        51,
+    )
 
     agent.run("fix it")
     usage = agent._session_metadata["context_usage"]
