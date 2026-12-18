@@ -1,4 +1,5 @@
 """安全模型：安全状态、策略与唯一判定。"""
+
 from __future__ import annotations
 
 from .policy import AccessKind, AccessPolicy, Verdict, decide, grant_root

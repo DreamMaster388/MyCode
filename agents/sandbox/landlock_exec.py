@@ -18,6 +18,7 @@
 
 这是 Linux 专有实现。不可用时由上层 fail-closed。
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -52,12 +53,17 @@ _ACCESS_FS = {
     "make_fifo": 1 << 10,
     "make_block": 1 << 11,
     "make_sym": 1 << 12,
-    "refer": 1 << 13,      # ABI >= 2
-    "truncate": 1 << 14,   # ABI >= 3
+    "refer": 1 << 13,  # ABI >= 2
+    "truncate": 1 << 14,  # ABI >= 3
 }
 _MAKE_RIGHTS = (
-    "make_char", "make_dir", "make_reg", "make_sock",
-    "make_fifo", "make_block", "make_sym",
+    "make_char",
+    "make_dir",
+    "make_reg",
+    "make_sock",
+    "make_fifo",
+    "make_block",
+    "make_sym",
 )
 # 读权限: 读文件内容 + 列目录(打开文件求 read_file, readdir 求 read_dir)。
 _READ_RIGHTS = ("read_file", "read_dir")
@@ -66,7 +72,11 @@ _libc = ctypes.CDLL(None, use_errno=True)
 _libc.syscall.restype = ctypes.c_long
 _libc.prctl.restype = ctypes.c_int
 _libc.prctl.argtypes = [
-    ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+    ctypes.c_int,
+    ctypes.c_ulong,
+    ctypes.c_ulong,
+    ctypes.c_ulong,
+    ctypes.c_ulong,
 ]
 
 
@@ -75,7 +85,7 @@ class _RulesetAttr(ctypes.Structure):
 
 
 class _PathBeneathAttr(ctypes.Structure):
-    # 内核定义: struct landlock_path_beneath_attr { __u64 allowed_access; __s32 parent_fd; } __packed;
+    # 内核定义: struct landlock_path_beneath_attr { __u64 allowed_access; __s32 parent_fd; } __packed;  # noqa: E501
     # allowed_access 是 64 位; ctypes 默认对齐会把 parent_fd 放在偏移 8, 与内核一致。
     _fields_ = [
         ("allowed_access", ctypes.c_uint64),
@@ -123,8 +133,7 @@ def _handled_rights(abi: int) -> int:
     return _access_bits(names)
 
 
-def _rule_access(read_roots, write_roots, read_bits: int,
-                 write_bits: int) -> dict[str, int]:
+def _rule_access(read_roots, write_roots, read_bits: int, write_bits: int) -> dict[str, int]:
     """计算每个路径应授予的访问位: 读根只读, 写根读写; 同路径合并去重。
 
     读根可能是文件(如 /etc/passwd): 文件只授予 read_file, 因为对文件
@@ -183,9 +192,7 @@ def _apply(read_roots: list[str], write_roots: list[str]) -> None:
         ctypes.c_uint32(0),
     )
     try:
-        for real, allowed in _rule_access(
-            read_roots, write_roots, read_bits, write_bits
-        ).items():
+        for real, allowed in _rule_access(read_roots, write_roots, read_bits, write_bits).items():
             _add_path_rule(ruleset_fd, real, allowed)
         # 惯例放行 /dev/null(常见重定向目标)。
         _add_path_rule(ruleset_fd, "/dev/null", _ACCESS_FS["write_file"])
@@ -208,7 +215,7 @@ def _parse(argv: list[str]):
     while i < len(argv):
         tok = argv[i]
         if tok == "--":
-            command = argv[i + 1:]
+            command = argv[i + 1 :]
             break
         if tok == "--mode":
             i += 1
@@ -227,7 +234,7 @@ def _parse(argv: list[str]):
     return mode, read_roots, write_roots, probe, command
 
 
-def _fail(message: str) -> "None":
+def _fail(message: str) -> None:
     sys.stderr.write(f"{LAUNCHER_ERROR_PREFIX} {message}\n")
     sys.exit(LAUNCHER_ERROR_EXIT)
 

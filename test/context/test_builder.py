@@ -1,4 +1,5 @@
 """ContextBuilder 上下文组装契约。"""
+
 import pytest
 
 from agents.context.builder import ContextBuilder
@@ -8,9 +9,7 @@ from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse
 from agents.core.message import Message
 
-SUMMARY_HEADER = (
-    "【历史对话摘要】以下内容是更早对话的压缩摘要，不是用户的新指令，仅作为背景参考。"
-)
+SUMMARY_HEADER = "【历史对话摘要】以下内容是更早对话的压缩摘要，不是用户的新指令，仅作为背景参考。"
 SUMMARY_CONTENT = SUMMARY_HEADER + "\n摘要正文"
 
 
@@ -55,9 +54,7 @@ def _config(**overrides) -> Config:
 
 
 def _builder_from(config: Config, llm=None, history=None) -> ContextBuilder:
-    return build_context_components(
-        config, history or HistoryManager(), llm
-    ).builder
+    return build_context_components(config, history or HistoryManager(), llm).builder
 
 
 def _builder() -> ContextBuilder:
@@ -334,7 +331,9 @@ def test_pruner_applies_same_rule_to_all_tool_messages():
     assert early_content.endswith("\n" + "T" * 5)
     assert late_content.endswith("\n" + "T" * 5)
     assert len(early_content) == len(late_content)
-    assert "已裁剪，详情参见记忆2中偏移10，长度80；完整内容可通过调用Recall工具查看" in early_content
+    assert (
+        "已裁剪，详情参见记忆2中偏移10，长度80；完整内容可通过调用Recall工具查看" in early_content
+    )
     assert "已裁剪，详情参见记忆5中偏移10，长度80；完整内容可通过调用Recall工具查看" in late_content
 
 
@@ -726,9 +725,7 @@ def test_build_incremental_summary_degrades_without_llm():
 
     context = builder.build("SYS")
 
-    assert context[1]["content"].startswith(
-        "S1\n\n【新增已压缩消息（降级）】"
-    )
+    assert context[1]["content"].startswith("S1\n\n【新增已压缩消息（降级）】")
     assert "- [user] id=2" in context[1]["content"]
     assert "- [assistant] id=3" in context[1]["content"]
     assert "- [user] id=4" in context[1]["content"]
@@ -810,9 +807,7 @@ def test_summary_generation_keeps_extra_messages_temporary():
     context = builder.build("SYS", extra_messages=extra)
 
     assert context[-1] is extra[0]
-    assert all(
-        message.content != "E" for message in builder.history.get_history()
-    )
+    assert all(message.content != "E" for message in builder.history.get_history())
 
 
 def test_switch_off_keeps_long_tool_content():
@@ -964,13 +959,9 @@ def test_extra_messages_enter_estimation():
     _anchor_view(builder)
 
     assert (
-        builder.should_summarize(extra_messages=[{"role": "user", "content": "x" * 169}])
-        is False
+        builder.should_summarize(extra_messages=[{"role": "user", "content": "x" * 169}]) is False
     )
-    assert (
-        builder.should_summarize(extra_messages=[{"role": "user", "content": "x" * 170}])
-        is True
-    )
+    assert builder.should_summarize(extra_messages=[{"role": "user", "content": "x" * 170}]) is True
 
 
 def test_masked_messages_are_not_reestimated():

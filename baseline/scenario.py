@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -29,22 +29,22 @@ class ResponseToolCall(_ScenarioModel):
 
 class ModelResponse(_ScenarioModel):
     content: str = ""
-    reasoning: Optional[str] = None
+    reasoning: str | None = None
     tool_calls: list[ResponseToolCall] = Field(default_factory=list)
-    usage: Optional[dict[str, Any]] = None
+    usage: dict[str, Any] | None = None
 
 
 class AgentSection(_ScenarioModel):
     max_steps: int = Field(25, gt=0)
     max_run_tokens: int = Field(0, ge=0)
     # 省略时使用被测实现当前的默认系统提示词。
-    prompt: Optional[str] = None
+    prompt: str | None = None
 
 
 class LLMSection(_ScenarioModel):
     model: str = "baseline-model"
     temperature: float = Field(0.0, ge=0.0, le=2.0)
-    max_tokens: Optional[int] = Field(None, gt=0)
+    max_tokens: int | None = Field(None, gt=0)
     responses: list[ModelResponse] = Field(min_length=1)
 
 
@@ -55,7 +55,7 @@ class TruncationSection(_ScenarioModel):
     tail_chars: int = Field(500, ge=0)
 
     @model_validator(mode="after")
-    def _check_budget(self) -> "TruncationSection":
+    def _check_budget(self) -> TruncationSection:
         if self.head_chars + self.tail_chars > self.threshold:
             raise ValueError("head_chars + tail_chars 不能大于 threshold")
         return self
@@ -104,7 +104,7 @@ class Scenario(_ScenarioModel):
         return value
 
     @model_validator(mode="after")
-    def _check_paths(self) -> "Scenario":
+    def _check_paths(self) -> Scenario:
         for path in self.files:
             _relative_path(path, what=f"files[{path!r}]")
         for path, target in self.links.items():
@@ -170,4 +170,3 @@ __all__ = [
     "TOOL_NAMES",
     "load_scenario",
 ]
-

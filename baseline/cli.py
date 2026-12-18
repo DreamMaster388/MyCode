@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .agent_runner import execute_scenario
 from .errors import BaselineError
@@ -26,16 +26,14 @@ def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m baseline")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="运行一个场景并打印规范化请求")
     run_parser.add_argument("scenario")
 
-    record_parser = subparsers.add_parser(
-        "record", help="运行场景并显式重录黄金记录"
-    )
+    record_parser = subparsers.add_parser("record", help="运行场景并显式重录黄金记录")
     record_parser.add_argument("scenarios", nargs="+")
 
     args = parser.parse_args(argv)
@@ -61,4 +59,3 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

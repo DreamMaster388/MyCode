@@ -1,4 +1,5 @@
 """mock 的生成→判分自动串联。"""
+
 from __future__ import annotations
 
 import json

@@ -1,4 +1,5 @@
 """生成执行器薄适配、注册表与示例配置。"""
+
 from __future__ import annotations
 
 from pathlib import Path

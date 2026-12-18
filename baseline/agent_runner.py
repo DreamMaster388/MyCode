@@ -13,7 +13,7 @@ from typing import Any
 from .errors import BaselineError
 from .fake_model import FakeModelServer
 from .normalize import normalize_requests
-from .scenario import Scenario, TOOL_NAMES
+from .scenario import TOOL_NAMES, Scenario
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AGENT_TIMEOUT_SECONDS = 60
@@ -46,9 +46,7 @@ def execute_scenario(scenario: Scenario) -> dict[str, Any]:
             )
         except subprocess.TimeoutExpired as exc:
             server.stop()
-            raise BaselineError(
-                f"agent 子进程超过 {AGENT_TIMEOUT_SECONDS}s 未结束"
-            ) from exc
+            raise BaselineError(f"agent 子进程超过 {AGENT_TIMEOUT_SECONDS}s 未结束") from exc
         except Exception:
             server.stop()
             raise
@@ -63,9 +61,7 @@ def execute_scenario(scenario: Scenario) -> dict[str, Any]:
                 )
                 if part
             )
-            raise BaselineError(
-                f"agent 子进程退出码 {completed.returncode}:\n{detail[-4000:]}"
-            )
+            raise BaselineError(f"agent 子进程退出码 {completed.returncode}:\n{detail[-4000:]}")
 
         requests = normalize_requests(
             server.requests,
@@ -113,9 +109,7 @@ def _build_agent_payload(
             "max_steps": scenario.agent.max_steps,
             "max_run_tokens": scenario.agent.max_run_tokens,
         },
-        "tools": {
-            name: {"enabled": name in scenario.tools} for name in TOOL_NAMES
-        },
+        "tools": {name: {"enabled": name in scenario.tools} for name in TOOL_NAMES},
         "context": {
             "window": scenario.context.window,
             "compression_threshold": scenario.context.compression_threshold,
@@ -137,12 +131,8 @@ def _build_agent_payload(
         "config": config,
         "task": scenario.task,
         "workspace": os.path.realpath(workspace),
-        "read_grants": [
-            os.path.realpath(root / path) for path in scenario.security.read_grants
-        ],
-        "write_grants": [
-            os.path.realpath(root / path) for path in scenario.security.write_grants
-        ],
+        "read_grants": [os.path.realpath(root / path) for path in scenario.security.read_grants],
+        "write_grants": [os.path.realpath(root / path) for path in scenario.security.write_grants],
         "approvals": list(scenario.security.approvals),
     }
 
@@ -150,9 +140,7 @@ def _build_agent_payload(
 def _child_env() -> dict[str, str]:
     env = dict(os.environ)
     pythonpath = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        str(REPO_ROOT) if not pythonpath else f"{REPO_ROOT}{os.pathsep}{pythonpath}"
-    )
+    env["PYTHONPATH"] = str(REPO_ROOT) if not pythonpath else f"{REPO_ROOT}{os.pathsep}{pythonpath}"
     env["LLM_API_KEY"] = "baseline-key"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONHASHSEED"] = "0"

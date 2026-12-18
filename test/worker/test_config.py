@@ -1,4 +1,5 @@
 """worker 配置与 agent 配置的分层加载。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -39,8 +40,7 @@ def _worker_yaml(tmp_path: Path, **overrides) -> Path:
 def _agent_yaml(tmp_path: Path, text: str | None = None) -> Path:
     path = tmp_path / "agent.yaml"
     path.write_text(
-        text
-        or "llm:\n  model: demo-model\ntrace:\n  enabled: false\nworker:\n  task_timeout: 1\n",
+        text or "llm:\n  model: demo-model\ntrace:\n  enabled: false\nworker:\n  task_timeout: 1\n",
         encoding="utf-8",
     )
     return path

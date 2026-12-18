@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
@@ -22,7 +22,7 @@ from agents.tools.builtin import (
 from agents.tools.registry import ToolRegistry
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
         print("用法: python -m baseline._agent <agent.json>", file=sys.stderr)
@@ -38,8 +38,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         state.add_write_grant(path)
 
     decisions = list(payload.get("approvals", []))
-    approval: Optional[Callable[[str, str, str], bool]] = None
+    approval: Callable[[str, str, str], bool] | None = None
     if config.security.path_guard.enabled:
+
         def approval(kind: str, path: str, tool_name: str) -> bool:
             if not decisions:
                 return False
@@ -47,17 +48,20 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     policy_provider = None
     if config.security.path_guard.enabled:
-        policy_provider = lambda: state.policy(workspace)
-    allow_all = lambda: AccessPolicy(
-        workspace=workspace,
-        read_all=True,
-        write_roots=("/",),
-        write_allowed=True,
-        approval_allowed=False,
-    )
-    file_policy_provider = (
-        policy_provider if config.security.path_guard.enabled else allow_all
-    )
+
+        def policy_provider():
+            return state.policy(workspace)
+
+    def allow_all() -> AccessPolicy:
+        return AccessPolicy(
+            workspace=workspace,
+            read_all=True,
+            write_roots=("/",),
+            write_allowed=True,
+            approval_allowed=False,
+        )
+
+    file_policy_provider = policy_provider if config.security.path_guard.enabled else allow_all
     file_approval = approval if config.security.path_guard.enabled else None
 
     def tool_for(name: str):

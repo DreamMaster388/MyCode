@@ -49,4 +49,3 @@ def _normalize_string(value: str, replacements: list[tuple[str, str]]) -> str:
 
 
 __all__ = ["normalize_requests"]
-

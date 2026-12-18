@@ -1,4 +1,5 @@
 """安全状态：preset + 读/写 grant，派生唯一策略。"""
+
 from __future__ import annotations
 
 import os
@@ -61,9 +62,7 @@ class SecurityState:
 
     def policy(self, workspace: str) -> AccessPolicy:
         preset = _PRESETS[self.preset]
-        write_roots = (
-            tuple(sorted(self.write_grants)) if preset["write_allowed"] else ()
-        )
+        write_roots = tuple(sorted(self.write_grants)) if preset["write_allowed"] else ()
         return AccessPolicy(
             workspace=_real(workspace),
             read_roots=tuple(sorted(self.read_grants)),

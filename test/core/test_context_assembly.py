@@ -1,4 +1,5 @@
 """构造期装配：三个上下文开关分别决定组件是否参与请求。"""
+
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
 from agents.core.llm_response import (
@@ -184,8 +185,5 @@ def test_only_summary_generates_summary_and_hides_recall():
     list(agent.stream_run("run"))
 
     assert llm.summary_calls == 1
-    assert any(
-        message.role == "summary"
-        for message in agent.history_manager.get_history()
-    )
+    assert any(message.role == "summary" for message in agent.history_manager.get_history())
     assert agent.tool_registry.get_tool("Recall") is None

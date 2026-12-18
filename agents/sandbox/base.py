@@ -4,13 +4,15 @@
 `SandboxProvider` 拿到具体后端, 把任意 argv 包装成受限 argv 后交给
 `subprocess` 执行。
 """
+
 from __future__ import annotations
 
 import os
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -119,9 +121,7 @@ def write_roots_for(roots: SandboxRoots) -> list[str]:
     """
     if not roots.write_roots:
         return []
-    return _existing_roots(
-        [*roots.write_roots, "/tmp", tempfile.gettempdir()], dirs_only=True
-    )
+    return _existing_roots([*roots.write_roots, "/tmp", tempfile.gettempdir()], dirs_only=True)
 
 
 # 系统命令运行所需的最小可读根。

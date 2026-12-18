@@ -8,9 +8,10 @@
 
 也可显式指定 backend 以便测试/排障。
 """
+
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from .base import (
     ConfinedCommand,
@@ -30,14 +31,14 @@ class SandboxProvider:
 
     def __init__(self, backend: str = "auto") -> None:
         self.backend = backend
-        self._resolved: Optional[SandboxBackend] = None
+        self._resolved: SandboxBackend | None = None
         self._resolved_done = False
 
     def _candidates(self) -> list[SandboxBackend]:
         names = _PREFERENCE if self.backend == "auto" else (self.backend,)
         return [_BACKENDS[name]() for name in names if name in _BACKENDS]
 
-    def _select(self) -> Optional[SandboxBackend]:
+    def _select(self) -> SandboxBackend | None:
         if self._resolved_done:
             return self._resolved
         self._resolved_done = True

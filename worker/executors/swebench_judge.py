@@ -261,8 +261,13 @@ def _write_log(
         return "" if value is None else str(value)
 
     path.write_text(
-        "cmd: " + " ".join(cmd) + "\n\nstdout:\n" + _text(stdout)
-        + "\n\nstderr:\n" + _text(stderr) + "\n",
+        "cmd: "
+        + " ".join(cmd)
+        + "\n\nstdout:\n"
+        + _text(stdout)
+        + "\n\nstderr:\n"
+        + _text(stderr)
+        + "\n",
         encoding="utf-8",
     )
 

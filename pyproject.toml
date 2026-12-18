@@ -22,10 +22,17 @@ dependencies = [
 dev = [
     "pytest>=9.0",
     "httpx>=0.28",
+    "ruff==0.17.8",
 ]
 
 [tool.setuptools.packages.find]
 include = ["agents*", "eval*", "worker*"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

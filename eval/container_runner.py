@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from dotenv import load_dotenv
-
-load_dotenv()
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config, ConfigError
@@ -47,7 +45,7 @@ class InstrumentedCodeAgent(CodeAgent):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.diagnostics: Dict[str, Any] = {
+        self.diagnostics: dict[str, Any] = {
             "tool_calls": {},
             "bash_calls": 0,
             "test_runs": 0,
@@ -56,7 +54,7 @@ class InstrumentedCodeAgent(CodeAgent):
             "edited_files": set(),
         }
 
-    def _execute_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> str:
         diag = self.diagnostics
         key = (tool_name or "").strip()
         diag["tool_calls"][key] = diag["tool_calls"].get(key, 0) + 1
@@ -79,18 +77,20 @@ class InstrumentedCodeAgent(CodeAgent):
         return result
 
 
-def _enabled_container_tools(config: Config) -> List[str]:
-    names = [
-        name for name in CONTAINER_TOOL_NAMES
-        if getattr(config.tools, name).enabled
-    ]
+def _enabled_container_tools(config: Config) -> list[str]:
+    names = [name for name in CONTAINER_TOOL_NAMES if getattr(config.tools, name).enabled]
     if not names:
         raise ConfigError("worker 配置至少启用一个工具")
     return names
 
 
 def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCodeAgent:
-    """按一份固定配置构造单实例 worker 的 agent；不读本地 trace。"""
+    """按一份固定配置构造单实例 worker 的 agent；不读本地 trace。
+
+    `.env` 在这里才加载（而非 import 时）：只在真正构造 LLM 前读取环境变量，
+    import 本模块不再向进程注入变量。
+    """
+    load_dotenv()
     if config.trace.enabled:
         raise ConfigError("worker 配置必须关闭 trace")
     registry = ToolRegistry()
@@ -107,7 +107,7 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCo
     )
 
 
-def test_exclude_paths(instance: Dict) -> List[str]:
+def test_exclude_paths(instance: dict) -> list[str]:
     """收集不应进入补丁的测试路径：test_patch / test_files / /dev/null 除外。"""
     paths = set()
 
@@ -135,7 +135,7 @@ def test_exclude_paths(instance: Dict) -> List[str]:
     return sorted(paths)
 
 
-def _worker_context_flags(config: Config) -> Dict[str, bool]:
+def _worker_context_flags(config: Config) -> dict[str, bool]:
     return {
         "truncation": config.context.truncation.enabled,
         "summary": config.context.summary.enabled,
@@ -143,7 +143,7 @@ def _worker_context_flags(config: Config) -> Dict[str, bool]:
     }
 
 
-def _worker_base_record(task: Dict[str, Any], config: Config) -> Dict[str, Any]:
+def _worker_base_record(task: dict[str, Any], config: Config) -> dict[str, Any]:
     return {
         "instance_id": task.get("instance_id", ""),
         "image": task.get("image", ""),
@@ -170,7 +170,7 @@ def _worker_base_record(task: Dict[str, Any], config: Config) -> Dict[str, Any]:
     }
 
 
-def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
+def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
     """执行一条完整实例任务，返回单实例结果；不读写本地实验记录。"""
     if config.trace.enabled:
         raise ConfigError("worker 配置必须关闭 trace")
@@ -186,7 +186,7 @@ def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
         base["error"] = "task 缺少 image"
         return base
 
-    sandbox: Optional[DockerSandbox] = None
+    sandbox: DockerSandbox | None = None
     try:
         sandbox = DockerSandbox(
             image=task["image"],
@@ -210,7 +210,9 @@ def run_task(config: Config, task: Dict[str, Any]) -> Dict[str, Any]:
         patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
         patch = patch_res.out if patch_res.ok else ""
         if not patch_res.ok:
-            base["error"] = f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
+            base["error"] = (
+                f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
+            )
 
         meta = agent._session_metadata
         diag = dict(agent.diagnostics)

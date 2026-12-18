@@ -1,4 +1,5 @@
 """Landlock 启动器(landlock_exec.py)的直接行为测试。"""
+
 import os
 import shutil
 import subprocess
@@ -8,16 +9,14 @@ import pytest
 
 from agents.sandbox import LandlockBackend, SandboxRoots, read_roots_for
 from agents.sandbox.landlock_exec import (
-    LAUNCHER_ERROR_EXIT,
     _ACCESS_FS,
+    LAUNCHER_ERROR_EXIT,
     _handled_rights,
     _parse,
     _rule_access,
 )
 
-pytestmark = pytest.mark.skipif(
-    not LandlockBackend().available(), reason="landlock unavailable"
-)
+pytestmark = pytest.mark.skipif(not LandlockBackend().available(), reason="landlock unavailable")
 
 _LAUNCHER = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "agents", "sandbox", "landlock_exec.py")
@@ -41,18 +40,28 @@ def _run(mode, command, *, read_roots=(), write_roots=()):
 
 # ---------------- 参数解析 ----------------
 
+
 def test_parse_defaults():
     assert _parse([]) == ("workspace-write", [], [], False, [])
 
 
 def test_parse_separates_read_and_write_roots():
-    mode, reads, writes, probe, command = _parse([
-        "--mode", "read-only",
-        "--read-root", "/r1",
-        "--read-root", "/r2",
-        "--write-root", "/w1",
-        "--", "bash", "-c", "ls",
-    ])
+    mode, reads, writes, probe, command = _parse(
+        [
+            "--mode",
+            "read-only",
+            "--read-root",
+            "/r1",
+            "--read-root",
+            "/r2",
+            "--write-root",
+            "/w1",
+            "--",
+            "bash",
+            "-c",
+            "ls",
+        ]
+    )
     assert mode == "read-only"
     assert reads == ["/r1", "/r2"]
     assert writes == ["/w1"]
@@ -71,11 +80,18 @@ def test_parse_unknown_argument_raises():
 
 # ---------------- 接管的权限位 ----------------
 
+
 def test_handled_rights_include_read_and_write():
     bits = _handled_rights(3)
     for name in (
-        "read_file", "read_dir", "write_file", "remove_dir", "remove_file",
-        "make_reg", "refer", "truncate",
+        "read_file",
+        "read_dir",
+        "write_file",
+        "remove_dir",
+        "remove_file",
+        "make_reg",
+        "refer",
+        "truncate",
     ):
         assert bits & _ACCESS_FS[name], name
     assert not bits & _ACCESS_FS["execute"]
@@ -130,6 +146,7 @@ def test_rule_access_merges_duplicate_path(tmp_path):
 
 # ---------------- 启动器行为 ----------------
 
+
 def test_probe_succeeds():
     r = subprocess.run([sys.executable, _LAUNCHER, "--probe"], capture_output=True)
     assert r.returncode == 0
@@ -138,8 +155,10 @@ def test_probe_succeeds():
 def test_write_inside_allowed(home_sandbox):
     _, ws, _ = home_sandbox
     r = _run(
-        "workspace-write", f"echo hi > {ws}/a.txt && echo OK",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"echo hi > {ws}/a.txt && echo OK",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "OK" in r.stdout
@@ -149,8 +168,10 @@ def test_write_inside_allowed(home_sandbox):
 def test_write_outside_denied(home_sandbox):
     _, ws, outside = home_sandbox
     r = _run(
-        "workspace-write", f"echo hi > {outside}",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"echo hi > {outside}",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode != 0
     assert not os.path.exists(outside)
@@ -159,8 +180,10 @@ def test_write_outside_denied(home_sandbox):
 def test_dev_null_allowed(home_sandbox):
     _, ws, _ = home_sandbox
     r = _run(
-        "workspace-write", "echo hi > /dev/null && echo OK",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        "echo hi > /dev/null && echo OK",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "OK" in r.stdout
@@ -169,7 +192,8 @@ def test_dev_null_allowed(home_sandbox):
 def test_read_only_blocks_workspace_write(home_sandbox):
     _, ws, _ = home_sandbox
     r = _run(
-        "read-only", f"echo hi > {ws}/ro.txt",
+        "read-only",
+        f"echo hi > {ws}/ro.txt",
         read_roots=_read_roots(ws),
     )
     assert r.returncode != 0
@@ -179,8 +203,10 @@ def test_read_only_blocks_workspace_write(home_sandbox):
 def test_env_wrapper_cannot_bypass(home_sandbox):
     _, ws, outside = home_sandbox
     r = _run(
-        "workspace-write", f"env bash -c 'echo x > {outside}'",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"env bash -c 'echo x > {outside}'",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode != 0
     assert not os.path.exists(outside)
@@ -188,14 +214,17 @@ def test_env_wrapper_cannot_bypass(home_sandbox):
 
 # ---------------- 读围栏 ----------------
 
+
 def test_read_inside_read_roots_allowed(home_sandbox):
     _, ws, _ = home_sandbox
     path = os.path.join(ws, "data.txt")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("hello")
     r = _run(
-        "workspace-write", f"cat {path}",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"cat {path}",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "hello" in r.stdout
@@ -207,8 +236,10 @@ def test_explicit_file_read_root_allowed(home_sandbox):
     with open(outside, "w", encoding="utf-8") as fh:
         fh.write("approved")
     r = _run(
-        "workspace-write", f"cat {outside}",
-        read_roots=_read_roots(ws) + [outside], write_roots=[ws],
+        "workspace-write",
+        f"cat {outside}",
+        read_roots=_read_roots(ws) + [outside],
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "approved" in r.stdout
@@ -219,8 +250,10 @@ def test_read_outside_read_roots_denied(home_sandbox):
     with open(outside, "w", encoding="utf-8") as fh:
         fh.write("secret")
     r = _run(
-        "workspace-write", f"cat {outside}",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"cat {outside}",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode != 0
     assert "secret" not in r.stdout
@@ -230,8 +263,10 @@ def test_python_runs_under_read_fence(home_sandbox):
     """系统读根必须覆盖解释器前缀, 否则 stdlib 读不到。"""
     _, ws, _ = home_sandbox
     r = _run(
-        "workspace-write", f"{sys.executable} -c 'print(123)'",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"{sys.executable} -c 'print(123)'",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "123" in r.stdout
@@ -242,8 +277,10 @@ def test_python_from_path_runs_under_read_fence(home_sandbox):
         pytest.skip("python not on PATH")
     _, ws, _ = home_sandbox
     r = _run(
-        "workspace-write", "python -c pass",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        "python -c pass",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
 
@@ -254,8 +291,10 @@ def test_rg_version_runs_under_read_fence(home_sandbox):
         pytest.skip("rg not installed")
     _, ws, _ = home_sandbox
     r = _run(
-        "workspace-write", f"{rg} --version",
-        read_roots=_read_roots(ws), write_roots=[ws],
+        "workspace-write",
+        f"{rg} --version",
+        read_roots=_read_roots(ws),
+        write_roots=[ws],
     )
     assert r.returncode == 0, r.stderr
     assert "ripgrep" in r.stdout
@@ -283,8 +322,10 @@ def test_common_commands_start_under_converged_read_roots(home_sandbox):
 
     for command, expected in checks:
         result = _run(
-            "workspace-write", command,
-            read_roots=_read_roots(ws), write_roots=[ws],
+            "workspace-write",
+            command,
+            read_roots=_read_roots(ws),
+            write_roots=[ws],
         )
         assert result.returncode == 0, (command, result.stderr)
         if expected is not None:
@@ -292,7 +333,5 @@ def test_common_commands_start_under_converged_read_roots(home_sandbox):
 
 
 def test_bad_arguments_fail_closed():
-    r = subprocess.run(
-        [sys.executable, _LAUNCHER, "--bogus"], capture_output=True, text=True
-    )
+    r = subprocess.run([sys.executable, _LAUNCHER, "--bogus"], capture_output=True, text=True)
     assert r.returncode == LAUNCHER_ERROR_EXIT

@@ -1,4 +1,5 @@
 """mock AgentLab 的 HTTP 契约：领取、续租、提交、租约与能力匹配。"""
+
 from __future__ import annotations
 
 import json
@@ -120,10 +121,13 @@ def test_unknown_task_returns_404(tmp_path):
     client, _ = _client(tmp_path)
 
     assert client.post("/api/tasks/nope/heartbeat", json={"worker_id": "w1"}).status_code == 404
-    assert client.post(
-        "/api/tasks/nope/complete",
-        json={"worker_id": "w1", "status": "ok", "result": {}},
-    ).status_code == 404
+    assert (
+        client.post(
+            "/api/tasks/nope/complete",
+            json={"worker_id": "w1", "status": "ok", "result": {}},
+        ).status_code
+        == 404
+    )
 
 
 def test_complete_persists_result_and_is_idempotent(tmp_path):

@@ -10,15 +10,16 @@ provider 降级到本后端时, 读限制不可用。
 对 trusted(read_all) 而言, 这种"全盘只读 + 写根 bind"的组合正好符合
 "读全盘、写仍限项目/批准目录"的语义。
 """
+
 from __future__ import annotations
 
 import shutil
 import subprocess
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from .base import ConfinedCommand, SandboxRoots, SandboxUnavailableError, write_roots_for
 
-_available_cache: Optional[bool] = None
+_available_cache: bool | None = None
 
 
 class BwrapBackend:
@@ -36,12 +37,23 @@ class BwrapBackend:
         if shutil.which("bwrap") is None:
             return False
         probe = [
-            "bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
-            "--unshare-pid", "--die-with-parent", "--", "/bin/true",
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--unshare-pid",
+            "--die-with-parent",
+            "--",
+            "/bin/true",
         ]
         try:
             result = subprocess.run(
-                probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                probe,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -56,9 +68,13 @@ class BwrapBackend:
         # 写范围只由下面的 write_roots_for bind 决定; 没有写根即只读。
         wrapped = [
             "bwrap",
-            "--ro-bind", "/", "/",
-            "--dev", "/dev",
-            "--proc", "/proc",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
             "--unshare-pid",
             "--die-with-parent",
         ]

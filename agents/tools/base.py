@@ -1,22 +1,24 @@
 import time
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Optional
+from typing import Any
 
 from pydantic import BaseModel
 
-from .response import ToolResponse
 from .errors import ToolErrorCode
+from .response import ToolResponse
 
 
 class ToolParameter(BaseModel):
     """工具参数定义"""
+
     name: str
     type: str
     description: str
     required: bool = True
     default: Any = None
     # 数组参数的元素 schema；None 表示不声明元素类型。
-    items: Optional[Dict[str, Any]] = None
+    items: dict[str, Any] | None = None
+
 
 class Tool(ABC):
     """工具基类
@@ -37,7 +39,7 @@ class Tool(ABC):
         self.description = description
 
     @abstractmethod
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         """执行工具，返回 ToolResponse 对象
 
         使用便捷方法创建响应：
@@ -54,11 +56,11 @@ class Tool(ABC):
         pass
 
     @abstractmethod
-    def get_parameters(self) -> List[ToolParameter]:
+    def get_parameters(self) -> list[ToolParameter]:
         """获取工具参数定义"""
         pass
 
-    def run_with_timing(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run_with_timing(self, parameters: dict[str, Any]) -> ToolResponse:
         """执行工具并自动添加时间统计和上下文信息
 
         这个方法会：

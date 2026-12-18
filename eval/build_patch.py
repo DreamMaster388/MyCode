@@ -28,6 +28,7 @@ exec 成模块后调用 `main(workdir, cfg_json)`，stdout 写补丁、stderr �
 - 文档：doc/、docs/、changelog/、*.rst/.md/.txt、CHANGES/README 等；
 - 超大补丁：单文件或整份补丁超过上限（默认 1MB），从最大的文件开始丢弃。
 """
+
 from __future__ import annotations
 
 import json
@@ -36,7 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from collections.abc import Iterable, Sequence
 
 # 补丁过滤阈值：单个文件 / 整份补丁超过 1MB 都裁掉，避免超大 patch 拖垮判分。
 PATCH_MAX_BYTES = 1_000_000
@@ -45,16 +46,62 @@ PATCH_MAX_FILE_BYTES = 1_000_000
 # ---------------------------------------------------------------- 路径规则 --
 
 JUNK_DIRS = {
-    "downloads", "build", "dist", ".eggs", ".tox", ".nox", "node_modules",
-    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache",
-    ".venv", "venv", "site-packages", "tmp", "tmp_pkg", "tmp_repro", "tmpdl",
-    "_scratch", "scratch", "tmp_repo", "tmp_unroll",
+    "downloads",
+    "build",
+    "dist",
+    ".eggs",
+    ".tox",
+    ".nox",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".cache",
+    ".venv",
+    "venv",
+    "site-packages",
+    "tmp",
+    "tmp_pkg",
+    "tmp_repro",
+    "tmpdl",
+    "_scratch",
+    "scratch",
+    "tmp_repo",
+    "tmp_unroll",
 }
 JUNK_SUFFIXES = (
-    ".pyc", ".pyo", ".so", ".o", ".a", ".class", ".jar", ".whl", ".tar.gz",
-    ".tgz", ".zip", ".sqlite3", ".db", ".log", ".pid", ".swp", ".orig",
-    ".rej", ".bak", ".tmp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
-    ".pdf", ".woff", ".woff2", ".ttf", ".eot",
+    ".pyc",
+    ".pyo",
+    ".so",
+    ".o",
+    ".a",
+    ".class",
+    ".jar",
+    ".whl",
+    ".tar.gz",
+    ".tgz",
+    ".zip",
+    ".sqlite3",
+    ".db",
+    ".log",
+    ".pid",
+    ".swp",
+    ".orig",
+    ".rej",
+    ".bak",
+    ".tmp",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".pdf",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
 )
 JUNK_NAMES = {".DS_Store", "coverage.xml", ".coverage"}
 # 只匹配“完整临时脚本名”（repro.py / repro_2.py / tmp_repro.py ...），
@@ -66,8 +113,18 @@ JUNK_NAME_RE = re.compile(
 )
 DOC_SUFFIXES = (".rst", ".md", ".txt", ".1", ".man", ".tex", ".html", ".po")
 DOC_NAMES = {
-    "CHANGES", "CHANGES.rst", "CHANGES.md", "README", "README.rst", "README.md",
-    "AUTHORS", "AUTHORS.rst", "LICENSE", "LICENSE.txt", "NEWS", "NEWS.rst",
+    "CHANGES",
+    "CHANGES.rst",
+    "CHANGES.md",
+    "README",
+    "README.rst",
+    "README.md",
+    "AUTHORS",
+    "AUTHORS.rst",
+    "LICENSE",
+    "LICENSE.txt",
+    "NEWS",
+    "NEWS.rst",
 }
 DOC_NAME_RE = re.compile(r"^(?:changelog|news|release[-_]?notes)", re.I)
 CLEAN_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
@@ -114,7 +171,7 @@ def is_doc_path(path: str) -> bool:
     return bool(DOC_NAME_RE.match(name))
 
 
-def classify_path(path: str, exclude_paths: Iterable[str] = ()) -> Optional[str]:
+def classify_path(path: str, exclude_paths: Iterable[str] = ()) -> str | None:
     """返回该路径的排除原因，None 表示应保留。"""
     if not path or path == "/dev/null":
         return "empty"
@@ -131,35 +188,36 @@ def classify_path(path: str, exclude_paths: Iterable[str] = ()) -> Optional[str]
 
 # ---------------------------------------------------------------- diff 处理 --
 
+
 class FilterResult:
     """一次过滤的结果。"""
 
     def __init__(
         self,
         text: str,
-        kept: List[str],
-        dropped: List[Tuple[str, str]],
-        skipped: List[Tuple[str, str]],
+        kept: list[str],
+        dropped: list[tuple[str, str]],
+        skipped: list[tuple[str, str]],
     ) -> None:
-        self.text = text          # 可直接 git apply 的补丁文本
-        self.kept = kept          # 保留下来的文件路径
-        self.dropped = dropped    # [(path, reason)] 内容层面丢弃
-        self.skipped = skipped    # [(path, reason)] 路径规则跳过
+        self.text = text  # 可直接 git apply 的补丁文本
+        self.kept = kept  # 保留下来的文件路径
+        self.dropped = dropped  # [(path, reason)] 内容层面丢弃
+        self.skipped = skipped  # [(path, reason)] 路径规则跳过
 
-    def stats(self) -> Dict[str, int]:
+    def stats(self) -> dict[str, int]:
         out = {"kept": len(self.kept), "dropped": len(self.dropped), "skipped": len(self.skipped)}
         for _, reason in self.skipped:
             out["skipped_" + reason] = out.get("skipped_" + reason, 0) + 1
         return out
 
 
-def split_diff(diff: str) -> List[str]:
+def split_diff(diff: str) -> list[str]:
     """按 `diff --git` 切分，每个元素是一个文件的完整 diff。"""
     starts = [m.start() for m in re.finditer(r"^diff --git ", diff, re.M)]
     if not starts:
         return []
     starts.append(len(diff))
-    return [diff[starts[i]:starts[i + 1]] for i in range(len(starts) - 1)]
+    return [diff[starts[i] : starts[i + 1]] for i in range(len(starts) - 1)]
 
 
 def diff_path(segment: str) -> str:
@@ -187,9 +245,9 @@ def filter_diff(
     - 路径过多时会退化成“全量 diff + 文本过滤”，需要规则兜底；
     - 二进制 / 非 UTF-8 / 超大文件只能看内容才知道。
     """
-    kept: List[Tuple[str, int, str]] = []
-    dropped: List[Tuple[str, str]] = []
-    skipped: List[Tuple[str, str]] = []
+    kept: list[tuple[str, int, str]] = []
+    dropped: list[tuple[str, str]] = []
+    skipped: list[tuple[str, str]] = []
 
     for segment in split_diff(diff):
         path = diff_path(segment)
@@ -206,7 +264,7 @@ def filter_diff(
             continue
         size = len(segment.encode("utf-8", "replace"))
         if size > max_file_bytes:
-            dropped.append((path, "file>%d" % max_file_bytes))
+            dropped.append((path, f"file>{max_file_bytes}"))
             continue
         kept.append((path, size, segment))
 
@@ -233,7 +291,8 @@ def filter_diff(
 
 # ---------------------------------------------------------------- git / IO --
 
-def _git(workdir: str, *args: str, input: Optional[bytes] = None) -> subprocess.CompletedProcess:
+
+def _git(workdir: str, *args: str, input: bytes | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],
         cwd=workdir,
@@ -258,23 +317,25 @@ def clean_artifacts(workdir: str) -> None:
                     pass
 
 
-def staged_changed_paths(workdir: str) -> List[str]:
+def staged_changed_paths(workdir: str) -> list[str]:
     """git add -A 后返回全部变更路径（-z 避免非 ASCII 路径被转义）。"""
     _git(workdir, "add", "-A")
     out = _git(workdir, "diff", "--cached", "HEAD", "--name-only", "-z").stdout
     return [p for p in out.decode("utf-8", "replace").split("\0") if p]
 
 
-def staged_blob_sizes(workdir: str, paths: Sequence[str]) -> Dict[str, int]:
+def staged_blob_sizes(workdir: str, paths: Sequence[str]) -> dict[str, int]:
     """读取索引里每个路径的 blob 大小；删除的文件查不到，不在返回结果中。"""
     wanted = [p for p in paths if "\n" not in p]
-    sizes: Dict[str, int] = {}
+    sizes: dict[str, int] = {}
     if not wanted:
         return sizes
-    payload = "".join(":%s\n" % p for p in wanted).encode("utf-8", "replace")
-    lines = _git(workdir, "cat-file", "--batch-check", input=payload).stdout.decode(
-        "utf-8", "replace"
-    ).splitlines()
+    payload = "".join(f":{p}\n" for p in wanted).encode("utf-8", "replace")
+    lines = (
+        _git(workdir, "cat-file", "--batch-check", input=payload)
+        .stdout.decode("utf-8", "replace")
+        .splitlines()
+    )
     for path, line in zip(wanted, lines):
         fields = line.split()
         if len(fields) == 3 and fields[1] == "blob":
@@ -285,7 +346,7 @@ def staged_blob_sizes(workdir: str, paths: Sequence[str]) -> Dict[str, int]:
     return sizes
 
 
-def git_diff(workdir: str, paths: Optional[Sequence[str]] = None) -> str:
+def git_diff(workdir: str, paths: Sequence[str] | None = None) -> str:
     """相对 HEAD 的已暂存 diff；paths 为空表示全部。"""
     args = ["-c", "core.fileMode=false", "diff", "--cached", "HEAD"]
     if paths:
@@ -304,8 +365,8 @@ def collect(
     clean_artifacts(workdir)
     names = staged_changed_paths(workdir)
 
-    selected: List[str] = []
-    skipped: List[Tuple[str, str]] = []
+    selected: list[str] = []
+    skipped: list[tuple[str, str]] = []
     for path in names:
         reason = classify_path(path, exclude)
         if reason is None:
@@ -314,11 +375,11 @@ def collect(
             skipped.append((path, reason))
 
     sizes = staged_blob_sizes(workdir, selected)
-    dropped: List[Tuple[str, str]] = []
+    dropped: list[tuple[str, str]] = []
     within_limit = []
     for path in selected:
         if sizes.get(path, 0) > max_file_bytes:
-            dropped.append((path, "file>%d" % max_file_bytes))
+            dropped.append((path, f"file>{max_file_bytes}"))
         else:
             within_limit.append(path)
 
@@ -336,7 +397,8 @@ def collect(
         oversized = {path for path, _ in dropped}
         if oversized & set(result.kept):
             result.text = "".join(
-                segment for segment in split_diff(result.text)
+                segment
+                for segment in split_diff(result.text)
                 if diff_path(segment) not in oversized
             )
             result.kept = [path for path in result.kept if path not in oversized]
@@ -347,7 +409,7 @@ def collect(
     return result
 
 
-def _dedupe(items: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+def _dedupe(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
     seen = set()
     out = []
     for item in items:
@@ -370,14 +432,11 @@ def main(workdir: str, cfg_json: str) -> int:
     sys.stdout.buffer.flush()
     stats = result.stats()
     sys.stderr.write(
-        "patch-filter: kept=%d dropped=%d skipped=%d tests=%d excluded=%d\n"
-        % (
-            stats.get("kept", 0),
-            stats.get("dropped", 0),
-            stats.get("skipped", 0),
-            stats.get("skipped_test", 0),
-            stats.get("skipped_excluded", 0),
-        )
+        f"patch-filter: kept={stats.get('kept', 0)} "
+        f"dropped={stats.get('dropped', 0)} "
+        f"skipped={stats.get('skipped', 0)} "
+        f"tests={stats.get('skipped_test', 0)} "
+        f"excluded={stats.get('skipped_excluded', 0)}\n"
     )
     return 0
 

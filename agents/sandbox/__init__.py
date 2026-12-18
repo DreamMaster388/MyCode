@@ -6,6 +6,7 @@
 - `SandboxUnavailableError` 无可用后端时抛出的信号(调用方 fail-closed)。
 - `ConfinedCommand`        包装结果(argv / 后端 / denial 方言 / env 覆盖)。
 """
+
 from __future__ import annotations
 
 from .base import (

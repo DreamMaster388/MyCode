@@ -1,40 +1,34 @@
 import os
 import random
 import time
-from typing import Optional, List, Dict, Iterator, Union
+from collections.abc import Iterator
 
-from .llm_error import RetryConfig
 from .exceptions import HelloAgentsException, LLMException
-from .llm_adapters import BaseLLMAdapter, create_adapter
-from .llm_response import LLMResponse, StreamStats, LLMToolResponse, LLMStreamChunk
+from .llm_adapters import BaseLLMAdapter, OpenAIAdapter
+from .llm_error import RetryConfig
+from .llm_response import LLMResponse, LLMStreamChunk, LLMToolResponse
 
 
 class HelloAgentsLLM:
     """
     HelloAgents统一LLM客户端
 
-    设计理念：
-    - 统一配置：只需 LLM_MODEL_ID、LLM_API_KEY、LLM_BASE_URL、LLM_TIMEOUT
-    - 自动适配：根据base_url自动选择适配器（OpenAI/Anthropic/Gemini）
-    - 统计信息：返回token使用量、耗时等信息，方便日志记录
-    - Thinking Model：自动识别并处理推理过程（o1、deepseek-reasoner等）
-
-    支持的接口：
-    - OpenAI及所有兼容接口（DeepSeek、Qwen、Kimi、智谱、Ollama等）
-    - Anthropic Claude
-    - Google Gemini
+    - 统一配置：模型、地址、超时来自 Config，API key 来自环境变量
+    - 用量统计：返回 token 使用量与耗时
+    - 思考模型：按响应字段识别推理过程，不看模型名
+    - 接口：OpenAI 兼容格式（DeepSeek、Qwen、Kimi、智谱、Ollama 等）
     """
 
     def __init__(
         self,
-        model: Optional[str] = None,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
-        time_out: Optional[int] = None,
-        retry_config: Optional[RetryConfig] = None,
-        **kwargs
+        max_tokens: int | None = None,
+        time_out: int | None = None,
+        retry_config: RetryConfig | None = None,
+        **kwargs,
     ):
         """
         初始化LLM客户端
@@ -66,18 +60,21 @@ class HelloAgentsLLM:
         if not self.base_url:
             raise HelloAgentsException("必须提供服务地址（base_url参数或LLM_BASE_URL环境变量）")
 
-        # 创建适配器（自动检测）
-        self._adapter: BaseLLMAdapter = create_adapter(
-            api_key=self.api_key,
-            base_url=self.base_url,
-            timeout=self.time_out,
-            model=self.model
+        self._adapter: BaseLLMAdapter = OpenAIAdapter(
+            api_key=self.api_key, base_url=self.base_url, timeout=self.time_out, model=self.model
         )
 
-        # 最后一次调用的统计信息（用于流式调用）
-        self.last_call_status: Optional[StreamStats] = None
+    def _call_kwargs(self, kwargs: dict, tool_choice: str | dict | None = None) -> dict:
+        """合并一次调用的参数：温度取客户端默认，max_tokens 非空才下发，其余透传。"""
+        call_kwargs = {"temperature": kwargs.pop("temperature", self.temperature)}
+        if tool_choice is not None:
+            call_kwargs["tool_choice"] = tool_choice
+        if self.max_tokens:
+            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
+        call_kwargs.update(kwargs)
+        return call_kwargs
 
-    def invoke(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
+    def invoke(self, messages: list[dict[str, str]], **kwargs) -> LLMResponse:
         """
         非流式调用LLM，返回完整响应对象。
 
@@ -97,22 +94,12 @@ class HelloAgentsLLM:
                 print(response.reasoning_content)
         """
 
-        # 合并参数,显式声明 temperature 和 max_tokens 两个常用参数
-        call_kwargs = {
-            "temperature": kwargs.pop("temperature", self.temperature),
-        }
-        if self.max_tokens:
-            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
-        call_kwargs.update(kwargs)
-
-        return self._retry_with_back_off(self._adapter.invoke, messages, **call_kwargs)
+        return self._retry_with_back_off(
+            self._adapter.invoke, messages, **self._call_kwargs(kwargs)
+        )
 
     def invoke_with_tools(
-        self,
-        messages: List[Dict],
-        tools: List[Dict],
-        tool_choice: Union[str, dict] = "auto",
-        **kwargs
+        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
     ) -> LLMToolResponse:
         """
         调用 LLM 并支持工具调用（Function Calling）
@@ -135,23 +122,15 @@ class HelloAgentsLLM:
         Raises:
             HelloAgentsException: 当 LLM 调用失败时
         """
-        # 合并参数
-        call_kwargs = {
-            "temperature": kwargs.pop("temperature", self.temperature),
-            "tool_choice": tool_choice,
-        }
-        if self.max_tokens:
-            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
-        call_kwargs.update(kwargs)
-
-        return self._retry_with_back_off(self._adapter.invoke_with_tools, messages, tools, **call_kwargs)
+        return self._retry_with_back_off(
+            self._adapter.invoke_with_tools,
+            messages,
+            tools,
+            **self._call_kwargs(kwargs, tool_choice),
+        )
 
     def stream_invoke_with_tools(
-        self,
-        messages: List[Dict],
-        tools: List[Dict],
-        tool_choice: Union[str, dict] = "auto",
-        **kwargs
+        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
     ) -> Iterator["LLMStreamChunk"]:
         """
         流式调用 LLM 并支持工具调用（Function Calling）
@@ -171,24 +150,10 @@ class HelloAgentsLLM:
         Yields:
             LLMStreamChunk
 
-        Note:
-            流式调用结束后，可通过 llm.last_call_stats 获取统计信息
         """
-        # 合并参数
-        call_kwargs = {
-            "temperature": kwargs.pop("temperature", self.temperature),
-            "tool_choice": tool_choice,
-        }
-        if self.max_tokens:
-            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
-        call_kwargs.update(kwargs)
-
-        for chunk in self._adapter.stream_invoke_with_tools(messages, tools, **call_kwargs):
-            yield chunk
-
-        # 保存统计信息
-        if hasattr(self._adapter, "last_stats"):
-            self.last_call_stats = self._adapter.last_stats
+        yield from self._adapter.stream_invoke_with_tools(
+            messages, tools, **self._call_kwargs(kwargs, tool_choice)
+        )
 
     def _retry_with_back_off(self, fn, *args, **kwargs):
         cfg = self.retry_config
@@ -204,16 +169,14 @@ class HelloAgentsLLM:
                     delay = min(e.retry_after, cfg.max_delay)
                 else:
                     delay = min(
-                        cfg.base_delay * (cfg.backoff_factor ** attempt),
+                        cfg.base_delay * (cfg.backoff_factor**attempt),
                         cfg.max_delay,
                     )
                     if cfg.jitter:
                         delay *= 0.5 + random.random() * 0.5
-                print(f"↻ LLM 调用失败 ({e.error_code})，第 {attempt + 1}/{cfg.max_retries} 次重试，等待 {delay:.1f}s...")
+                print(
+                    f"↻ LLM 调用失败 ({e.error_code})，第 {attempt + 1}/{cfg.max_retries} 次重试，等待 {delay:.1f}s..."  # noqa: E501
+                )
                 time.sleep(delay)
             except Exception:
                 raise
-
-
-if __name__ == "__main__":
-    agent = HelloAgentsLLM()

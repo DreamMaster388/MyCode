@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """默认提示词。"""
 
 DEFAULT_SYSTEM_PROMPT = """You are a coding assistant operating in the user's local working directory. You accomplish tasks by calling tools. Follow this three-tier tool-calling hierarchy:

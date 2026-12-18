@@ -10,7 +10,7 @@
 """
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any
 
 from ..core.message import Message
 
@@ -26,7 +26,7 @@ class HistoryManager:
     """
 
     def __init__(self):
-        self._history: List[Message] = []
+        self._history: list[Message] = []
         # 下一个待分配的 id（从 0 开始，只增不减，保证 id 唯一且递增）
         self._next_id: int = 0
         # clear/load 时递增；append 不变。builder 用它判断派生状态是否失效。
@@ -58,7 +58,7 @@ class HistoryManager:
         self._history.append(message)
         return message
 
-    def get_history(self) -> List[Message]:
+    def get_history(self) -> list[Message]:
         """获取历史副本。
 
         Returns:
@@ -85,17 +85,15 @@ class HistoryManager:
         """
         return sum(1 for message in self._history if message.role == "assistant")
 
-    def find_round_boundaries(self) -> List[int]:
+    def find_round_boundaries(self) -> list[int]:
         """查找每轮的起始索引（assistant 消息下标）。
 
         Returns:
             assistant 消息下标列表，例如 [1, 3, 7]
         """
-        return [
-            i for i, message in enumerate(self._history) if message.role == "assistant"
-        ]
+        return [i for i, message in enumerate(self._history) if message.role == "assistant"]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """序列化为字典（用于会话保存）。
 
         Returns:
@@ -108,15 +106,14 @@ class HistoryManager:
             "rounds": self.estimate_rounds(),
         }
 
-    def load_from_dict(self, data: Dict[str, Any]) -> None:
+    def load_from_dict(self, data: dict[str, Any]) -> None:
         """从字典加载（用于会话恢复）。
 
         Args:
             data: 序列化的历史数据
         """
         self._history = [
-            Message.from_dict(message_data)
-            for message_data in data.get("history", [])
+            Message.from_dict(message_data) for message_data in data.get("history", [])
         ]
 
         # 已有 id 的最大值（空历史时为 -1，下一个 id 即 0）

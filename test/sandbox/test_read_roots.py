@@ -1,4 +1,5 @@
 """沙箱读写根的单元测试。"""
+
 import os
 import sys
 
@@ -9,8 +10,8 @@ from agents.sandbox import (
     write_roots_for,
 )
 
-
 # ---------------- SYSTEM_READ_ROOTS ----------------
+
 
 def test_system_read_roots_are_nonempty_absolute_paths():
     assert SYSTEM_READ_ROOTS
@@ -18,9 +19,7 @@ def test_system_read_roots_are_nonempty_absolute_paths():
 
 
 def test_system_read_roots_include_interpreter_prefix():
-    prefixes = {
-        os.path.realpath(p) for p in (sys.prefix, getattr(sys, "base_prefix", "")) if p
-    }
+    prefixes = {os.path.realpath(p) for p in (sys.prefix, getattr(sys, "base_prefix", "")) if p}
     assert {os.path.realpath(root) for root in SYSTEM_READ_ROOTS} & prefixes
 
 
@@ -34,6 +33,7 @@ def test_system_read_roots_are_converged():
 
 
 # ---------------- read_roots_for ----------------
+
 
 def test_read_roots_includes_system_and_extra(tmp_path):
     ws = tmp_path / "ws"
@@ -84,6 +84,7 @@ def test_read_roots_read_all_returns_root():
 
 
 # ---------------- write_roots_for ----------------
+
 
 def test_write_roots_empty_is_read_only(tmp_path):
     assert write_roots_for(SandboxRoots(read_roots=(str(tmp_path),))) == []

@@ -3,6 +3,7 @@
 本步不把其它工具接入 sandbox, 只验证"任意 argv 都能被包装并受围栏约束":
 用 cat/rg/sh 等命令分别对应 Read/Grep/Glob/Write 的能力。
 """
+
 import os
 import shutil
 import subprocess
@@ -11,9 +12,7 @@ import pytest
 
 from agents.sandbox import LandlockBackend, SandboxProvider
 
-pytestmark = pytest.mark.skipif(
-    not LandlockBackend().available(), reason="landlock unavailable"
-)
+pytestmark = pytest.mark.skipif(not LandlockBackend().available(), reason="landlock unavailable")
 
 _HAS_RG = shutil.which("rg") is not None
 
@@ -23,8 +22,12 @@ def _run(roots, argv, timeout=30):
     env = dict(os.environ)
     env.update(confined.env_overrides)
     return subprocess.run(
-        confined.argv, capture_output=True, text=True,
-        timeout=timeout, env=env, close_fds=True,
+        confined.argv,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        close_fds=True,
     )
 
 
@@ -48,9 +51,18 @@ def test_wrap_rg_searches_workspace(home_sandbox):
     with open(os.path.join(ws, "a.txt"), "w", encoding="utf-8") as fh:
         fh.write("needle here")
 
-    result = _run(roots, [
-        "rg", "--line-number", "--with-filename", "--regexp", "needle", "--", ws,
-    ])
+    result = _run(
+        roots,
+        [
+            "rg",
+            "--line-number",
+            "--with-filename",
+            "--regexp",
+            "needle",
+            "--",
+            ws,
+        ],
+    )
 
     assert result.returncode == 0, result.stderr
     assert "needle" in result.stdout

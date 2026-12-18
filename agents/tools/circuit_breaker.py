@@ -1,7 +1,7 @@
 """熔断器机制 - 防止工具连续失败导致的死循环"""
+
 import time
 from collections import defaultdict
-from typing import Dict
 
 from .errors import ToolErrorCode
 from .response import ToolResponse, ToolStatus
@@ -21,10 +21,7 @@ class CircuitBreaker:
     """
 
     def __init__(
-        self,
-        failure_threshold: int = 3,
-        recovery_timeout: int = 300,
-        enabled: bool = True
+        self, failure_threshold: int = 3, recovery_timeout: int = 300, enabled: bool = True
     ):
         """
         初始化熔断器
@@ -39,10 +36,10 @@ class CircuitBreaker:
         self.enabled = enabled
 
         # 失败计数（每个工具）
-        self.failure_counts: Dict[str, int] = defaultdict(int)
+        self.failure_counts: dict[str, int] = defaultdict(int)
 
         # 熔断开启时间
-        self.open_timestamps: Dict[str, float] = {}
+        self.open_timestamps: dict[str, float] = {}
 
     def is_open(self, tool_name: str) -> bool:
         """
@@ -104,7 +101,9 @@ class CircuitBreaker:
         # 检查是否达到阈值
         if self.failure_counts[tool_name] >= self.failure_threshold:
             self.open_timestamps[tool_name] = time.time()
-            print(f"🔴 Circuit Breaker: 工具 '{tool_name}' 已熔断（连续 {self.failure_counts[tool_name]} 次失败）")
+            print(
+                f"🔴 Circuit Breaker: 工具 '{tool_name}' 已熔断（连续 {self.failure_counts[tool_name]} 次失败）"  # noqa: E501
+            )
 
     def _on_success(self, tool_name: str):
         """处理成功"""
@@ -124,7 +123,7 @@ class CircuitBreaker:
         self.open_timestamps.pop(tool_name, None)
         print(f"🟢 Circuit Breaker: 工具 '{tool_name}' 已恢复")
 
-    def get_status(self, tool_name: str) -> Dict[str, any]:
+    def get_status(self, tool_name: str) -> dict[str, any]:
         """
         获取工具的熔断状态
 
@@ -149,25 +148,10 @@ class CircuitBreaker:
                 "state": "open",
                 "failure_count": self.failure_counts[tool_name],
                 "open_since": time_since_open,
-                "recover_in_seconds": int(time_to_recover)
+                "recover_in_seconds": int(time_to_recover),
             }
         else:
             return {
                 "state": "closed",
                 "failure_count": self.failure_counts[tool_name],
             }
-
-    def get_all_status(self) -> Dict[str, Dict]:
-        """
-        获取所有工具的熔断状态
-
-        Returns:
-            工具名称 -> 状态字典
-        """
-        # 收集所有已知的工具名
-        all_tools = set(self.failure_counts.keys()) | set(self.open_timestamps.keys())
-
-        return {
-            tool_name: self.get_status(tool_name)
-            for tool_name in all_tools
-        }

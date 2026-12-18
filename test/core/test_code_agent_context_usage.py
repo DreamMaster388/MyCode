@@ -3,6 +3,7 @@
 用假 LLM 驱动真实 CodeAgent 主循环，断言实际发送视图的类别分配与元数据形状；
 不联网、不调用真实模型、不执行真实工具。
 """
+
 from __future__ import annotations
 
 from agents.agent.code_agent import CodeAgent
@@ -54,8 +55,7 @@ class _FakeLLM:
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
         self.calls += 1
-        for chunk in self.rounds.pop(0):
-            yield chunk
+        yield from self.rounds.pop(0)
 
     def invoke_with_tools(self, *args, **kwargs):
         raise AssertionError("本用例不应触发收尾")

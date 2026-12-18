@@ -1,9 +1,10 @@
 """文件工具共用的路径解析与访问判定。"""
+
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 from ...security import AccessKind, AccessPolicy, Verdict, decide
 from ..errors import ToolErrorCode
@@ -19,13 +20,15 @@ class PathTool:
     project_root: Path
     working_dir: Path
 
-    def _init_paths(self, project_root=".", working_dir=None,
-                    policy_provider: Optional[Callable[[], AccessPolicy]] = None,
-                    approval: Optional[Callable[[str, str, str], bool]] = None) -> None:
+    def _init_paths(
+        self,
+        project_root=".",
+        working_dir=None,
+        policy_provider: Callable[[], AccessPolicy] | None = None,
+        approval: Callable[[str, str, str], bool] | None = None,
+    ) -> None:
         self.project_root = Path(project_root).resolve()
-        self.working_dir = (
-            Path(working_dir).resolve() if working_dir else self.project_root
-        )
+        self.working_dir = Path(working_dir).resolve() if working_dir else self.project_root
         self._policy_provider = policy_provider
         self._approval = approval
 
@@ -49,7 +52,7 @@ class PathTool:
                 pass
         return AccessPolicy(workspace=str(self.project_root))
 
-    def _check_access(self, kind: AccessKind, path: Path) -> Optional[ToolResponse]:
+    def _check_access(self, kind: AccessKind, path: Path) -> ToolResponse | None:
         verdict = decide(self._current_policy(), kind, str(path))
         if verdict is Verdict.ALLOW:
             return None
@@ -65,7 +68,6 @@ class PathTool:
             message = f"{DENIAL_MARKER} {action} '{path}' 被策略拒绝。不要换写法绕过。"
         else:
             message = (
-                f"{DENIAL_MARKER} {action} '{path}' 需要用户批准；当前不可用。"
-                "不要换写法绕过。"
+                f"{DENIAL_MARKER} {action} '{path}' 需要用户批准；当前不可用。不要换写法绕过。"
             )
         return ToolResponse.error(code=ToolErrorCode.ACCESS_DENIED, message=message)

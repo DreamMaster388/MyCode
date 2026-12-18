@@ -1,7 +1,6 @@
 """思考能力探测：推理内容不再依赖模型名白名单（Seam C）。"""
-from types import SimpleNamespace
 
-import pytest
+from types import SimpleNamespace
 
 from agents.core.llm_adapters import OpenAIAdapter
 from agents.core.llm_response import LLMStreamChunkType
@@ -15,9 +14,7 @@ def _adapter(payload, model="deepseek-v4-flash"):
         model=model,
     )
     adapter._client = SimpleNamespace(
-        chat=SimpleNamespace(
-            completions=SimpleNamespace(create=lambda **_: payload)
-        )
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: payload))
     )
     return adapter
 
@@ -26,9 +23,7 @@ def _chunk(reasoning=None, content=None, tool_calls=None):
     delta = SimpleNamespace(content=content, tool_calls=tool_calls)
     if reasoning is not None:
         delta.reasoning_content = reasoning
-    return SimpleNamespace(
-        choices=[SimpleNamespace(delta=delta, finish_reason=None)]
-    )
+    return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=None)])
 
 
 def _completion(content="答案", reasoning=None):
@@ -44,9 +39,7 @@ def _completion(content="答案", reasoning=None):
 def test_stream_with_tools_collects_reasoning_for_plain_model_name():
     adapter = _adapter([_chunk(reasoning="先"), _chunk(reasoning="想", content="答案")])
 
-    chunks = list(
-        adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], [])
-    )
+    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
 
     thinking = [c for c in chunks if c.type == LLMStreamChunkType.THINKING]
     assert [c.text for c in thinking] == ["先", "想"]
@@ -59,9 +52,7 @@ def test_stream_with_tools_collects_reasoning_for_plain_model_name():
 def test_stream_without_reasoning_yields_no_thinking():
     adapter = _adapter([_chunk(content="答案")])
 
-    chunks = list(
-        adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], [])
-    )
+    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
 
     assert not [c for c in chunks if c.type == LLMStreamChunkType.THINKING]
     assert chunks[-1].reasoning_content is None

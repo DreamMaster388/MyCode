@@ -1,4 +1,5 @@
 """worker 主循环：领取、执行、续租、提交与失败语义。"""
+
 from __future__ import annotations
 
 import threading

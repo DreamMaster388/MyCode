@@ -1,4 +1,5 @@
 """worker 启动入口的配置失败路径。"""
+
 from __future__ import annotations
 
 from worker.main import main

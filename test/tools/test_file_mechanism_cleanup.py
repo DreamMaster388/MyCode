@@ -1,4 +1,5 @@
 """文件工具的注册清单。"""
+
 from agents.tools.builtin import ReadTool
 from agents.tools.registry import ToolRegistry
 

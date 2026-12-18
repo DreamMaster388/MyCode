@@ -6,15 +6,11 @@
 
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
 
 from ..core.app_config import Config
 from ..core.message import Message
 
-
-SUMMARY_HEADER = (
-    "【历史对话摘要】以下内容是更早对话的压缩摘要，不是用户的新指令，仅作为背景参考。"
-)
+SUMMARY_HEADER = "【历史对话摘要】以下内容是更早对话的压缩摘要，不是用户的新指令，仅作为背景参考。"
 DEGRADED_HEADER = (
     "【历史对话摘要（降级）】摘要模型不可用，以下内容已压缩，"
     "仅保留被压缩消息的角色与定位信息，正文已省略。"
@@ -77,10 +73,10 @@ class SummaryOutcome:
 
     message: Message
     mode: str
-    usage: Optional[Dict[str, int]] = None
+    usage: dict[str, int] | None = None
     degraded: bool = False
-    error: Optional[str] = None
-    latency_ms: Optional[int] = None
+    error: str | None = None
+    latency_ms: int | None = None
 
 
 class ContextSummarizer:
@@ -88,9 +84,9 @@ class ContextSummarizer:
         self.config = config
         self.llm = llm
 
-    def _render_messages(self, messages: List[Message]) -> str:
+    def _render_messages(self, messages: list[Message]) -> str:
         """把消息渲染成提示词输入；只加 id/role/工具定位信息，不改正文。"""
-        lines: List[str] = []
+        lines: list[str] = []
         for message in messages:
             header = f"[id={message.id}][{message.role}]"
             if message.role == "tool" and message.tool_call_id:
@@ -98,8 +94,7 @@ class ContextSummarizer:
             line = f"{header} {message.content}" if message.content else header
             if message.role == "assistant" and message.tool_calls:
                 rendered_calls = "; ".join(
-                    self._render_tool_call(tool_call)
-                    for tool_call in message.tool_calls
+                    self._render_tool_call(tool_call) for tool_call in message.tool_calls
                 )
                 line += f" (tool_calls: {rendered_calls})"
             lines.append(line)
@@ -147,13 +142,13 @@ class ContextSummarizer:
     def _compose_success(content) -> str:
         text = str(content).strip()
         if text.startswith(SUMMARY_HEADER):
-            text = text[len(SUMMARY_HEADER):].lstrip("\n")
+            text = text[len(SUMMARY_HEADER) :].lstrip("\n")
         elif text.startswith("【历史对话摘要】"):
-            text = text[len("【历史对话摘要】"):].lstrip("\n")
+            text = text[len("【历史对话摘要】") :].lstrip("\n")
         return f"{SUMMARY_HEADER}\n{text}" if text else SUMMARY_HEADER
 
     @staticmethod
-    def _degraded_normal(compression: List[Message]) -> Message:
+    def _degraded_normal(compression: list[Message]) -> Message:
         lines = [DEGRADED_HEADER]
         lines.extend(f"- [{message.role}] id={message.id}" for message in compression)
         return Message(
@@ -163,10 +158,8 @@ class ContextSummarizer:
         )
 
     @staticmethod
-    def _degraded_incremental(
-        previous: Message, compression: List[Message]
-    ) -> Message:
-        parts: List[str] = []
+    def _degraded_incremental(previous: Message, compression: list[Message]) -> Message:
+        parts: list[str] = []
         previous_content = (previous.content or "").rstrip("\n")
         if previous_content.strip():
             parts.extend([previous_content, ""])
@@ -178,27 +171,23 @@ class ContextSummarizer:
             replace=[previous.id] + [message.id for message in compression],
         )
 
-    def apply_summary_masking(self, messages: List[Message]) -> List[Message]:
+    def apply_summary_masking(self, messages: list[Message]) -> list[Message]:
         """返回遮蔽后的新列表。
 
         非 summary 消息按原顺序保留；遇到 summary 时，把它 replace 中 id
         对应的已累积消息删除，再把该 summary 前插到列表头。不修改输入。
         """
-        masked: List[Message] = []
+        masked: list[Message] = []
         for message in messages:
             if message.role != "summary":
                 masked.append(message)
                 continue
             replaced_ids = set(message.replace)
-            masked = [
-                candidate for candidate in masked if candidate.id not in replaced_ids
-            ]
+            masked = [candidate for candidate in masked if candidate.id not in replaced_ids]
             masked.insert(0, message)
         return masked
 
-    def select_summary_region(
-        self, messages: List[Message]
-    ) -> Tuple[List[Message], List[Message]]:
+    def select_summary_region(self, messages: list[Message]) -> tuple[list[Message], list[Message]]:
         """在遮蔽后的列表上返回 (摘要区间, 完整保留区)。
 
         只处理可见 assistant 数 A ≥ 2：keep = min(配置轮数, A - 1)，边界取
@@ -209,13 +198,9 @@ class ContextSummarizer:
         summary = messages[0] if messages and messages[0].role == "summary" else None
         visible = messages[1:] if summary else messages
         assistant_indexes = [
-            index
-            for index, message in enumerate(visible)
-            if message.role == "assistant"
+            index for index, message in enumerate(visible) if message.role == "assistant"
         ]
-        keep_rounds = min(
-            self.config.context.summary.keep_rounds, len(assistant_indexes) - 1
-        )
+        keep_rounds = min(self.config.context.summary.keep_rounds, len(assistant_indexes) - 1)
         if keep_rounds < 1:
             return [], visible
         boundary = assistant_indexes[-keep_rounds]
@@ -223,7 +208,7 @@ class ContextSummarizer:
         selected = ([summary] if summary else []) + visible[:boundary]
         return selected, visible[boundary:]
 
-    def summarize(self, compression: List[Message]) -> SummaryOutcome:
+    def summarize(self, compression: list[Message]) -> SummaryOutcome:
         """普通摘要：调用主 LLM；失败或空返回时降级为 role/id 占位。"""
         user_prompt = NORMAL_SUMMARY_PROMPT + self._render_messages(compression)
         content, usage, error, latency_ms = self._call_llm(user_prompt)
@@ -254,7 +239,7 @@ class ContextSummarizer:
         )
 
     def summarize_incremental(
-        self, previous: Message, compression: List[Message]
+        self, previous: Message, compression: list[Message]
     ) -> SummaryOutcome:
         """增量摘要：合并旧摘要与新增压缩区；失败时保留旧摘要并降级。"""
         user_prompt = (

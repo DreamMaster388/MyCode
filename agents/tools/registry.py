@@ -1,6 +1,6 @@
 """工具注册表：注册、查找、执行与列举。"""
+
 import json
-from typing import Optional
 
 from .base import Tool
 from .circuit_breaker import CircuitBreaker
@@ -14,7 +14,7 @@ class ToolRegistry:
     工具按注册名保存，查找大小写不敏感；执行时受熔断器保护。
     """
 
-    def __init__(self, circuit_breaker: Optional[CircuitBreaker] = None):
+    def __init__(self, circuit_breaker: CircuitBreaker | None = None):
         self._tools: dict[str, Tool] = {}
 
         # 工具名大小写索引: 小写名 -> 注册时的规范名，用于大小写不敏感查找。
@@ -31,7 +31,7 @@ class ToolRegistry:
             print(f"⚠️ 警告：工具名 '{name}' 与 '{existing}' 大小写冲突，将覆盖前者。")
         self._name_index[key] = name
 
-    def _canonical(self, name: str) -> Optional[str]:
+    def _canonical(self, name: str) -> str | None:
         """把任意大小写的工具名解析为注册时的规范名（大小写不敏感）。"""
         if name in self._tools:
             return name
@@ -49,7 +49,7 @@ class ToolRegistry:
         self._index_name(tool.name)
         print(f"✅ 工具 '{tool.name}' 已注册。")
 
-    def get_tool(self, name: str) -> Optional[Tool]:
+    def get_tool(self, name: str) -> Tool | None:
         """获取 Tool 对象（大小写不敏感）。"""
         canonical = self._canonical(name)
         return self._tools.get(canonical) if canonical else None
@@ -73,18 +73,15 @@ class ToolRegistry:
             status = self.circuit_breaker.get_status(canonical)
             return ToolResponse.error(
                 code=ToolErrorCode.CIRCUIT_OPEN,
-                message=f"工具 '{name}' 当前被禁用，由于连续失败。{status['recover_in_seconds']} 秒后可用。",
-                context={
-                    "tool_name": name,
-                    "circuit_status": status
-                }
+                message=f"工具 '{name}' 当前被禁用，由于连续失败。{status['recover_in_seconds']} 秒后可用。",  # noqa: E501
+                context={"tool_name": name, "circuit_status": status},
             )
 
         if canonical not in self._tools:
             response = ToolResponse.error(
                 code=ToolErrorCode.NOT_FOUND,
                 message=f"未找到名为 '{name}' 的工具",
-                context={"tool_name": name}
+                context={"tool_name": name},
             )
         else:
             tool = self._tools[canonical]
@@ -107,7 +104,7 @@ class ToolRegistry:
                 response = ToolResponse.error(
                     code=ToolErrorCode.EXECUTION_ERROR,
                     message=f"执行工具 '{name}' 时发生异常: {str(e)}",
-                    context={"tool_name": name, "input": input_text}
+                    context={"tool_name": name, "input": input_text},
                 )
 
         # 记录熔断器结果
@@ -118,7 +115,3 @@ class ToolRegistry:
     def get_all_tools(self) -> list[Tool]:
         """获取所有 Tool 对象"""
         return list(self._tools.values())
-
-
-# 全局工具注册表
-global_registry = ToolRegistry()

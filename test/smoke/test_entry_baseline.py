@@ -1,4 +1,5 @@
 """worker 单实例运行基线。"""
+
 from types import SimpleNamespace
 
 from agents.core.app_config import Config

@@ -53,12 +53,8 @@ class SafetyExecutorSettings(_WorkerModel):
 
 
 class ExecutorsSettings(_WorkerModel):
-    swebench_generate: GenerateExecutorSettings = Field(
-        default_factory=GenerateExecutorSettings
-    )
-    swebench_judge: JudgeExecutorSettings = Field(
-        default_factory=JudgeExecutorSettings
-    )
+    swebench_generate: GenerateExecutorSettings = Field(default_factory=GenerateExecutorSettings)
+    swebench_judge: JudgeExecutorSettings = Field(default_factory=JudgeExecutorSettings)
     safety: SafetyExecutorSettings = Field(default_factory=SafetyExecutorSettings)
 
 
@@ -69,13 +65,10 @@ class WorkerConfig(_WorkerModel):
     task_timeout: int = Field(3600, gt=0)
 
     @model_validator(mode="after")
-    def _validate_executors(self) -> "WorkerConfig":
+    def _validate_executors(self) -> WorkerConfig:
         if self.executors.safety.enabled:
             raise ValueError("safety 执行器尚未实现，不能启用")
-        if not (
-            self.executors.swebench_generate.enabled
-            or self.executors.swebench_judge.enabled
-        ):
+        if not (self.executors.swebench_generate.enabled or self.executors.swebench_judge.enabled):
             raise ValueError("至少启用一个执行器")
         return self
 

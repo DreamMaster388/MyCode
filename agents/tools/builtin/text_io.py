@@ -6,10 +6,10 @@
 - BOM 保真: 读时把 UTF-8 BOM 当可剥离前缀(模型看不到 U+FEFF), 写回时按需恢复。
 - 换行风格: 探测文件既有的行尾序列, 供编辑把替换串对齐到该风格。
 """
+
 from __future__ import annotations
 
 import re
-from typing import List, Tuple
 
 BOM = "\ufeff"
 _UTF8_BOM_BYTES = b"\xef\xbb\xbf"
@@ -20,21 +20,21 @@ class NotUtf8Text(Exception):
     """文件内容不是合法的 UTF-8 文本。"""
 
 
-def decode_text(raw: bytes) -> Tuple[bool, str]:
+def decode_text(raw: bytes) -> tuple[bool, str]:
     """把字节解码成文本, 返回 (是否带 BOM, 不含 BOM 的文本)。
 
     非法 UTF-8 抛 NotUtf8Text, 调用方据此拒绝处理该文件。
     """
     has_bom = raw.startswith(_UTF8_BOM_BYTES)
     if has_bom:
-        raw = raw[len(_UTF8_BOM_BYTES):]
+        raw = raw[len(_UTF8_BOM_BYTES) :]
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise NotUtf8Text(str(exc)) from exc
     # 字节流没有前缀 BOM, 但文本里仍可能残留 U+FEFF(例如双重编码), 一并剥离。
     if not has_bom and text.startswith(BOM):
-        return True, text[len(BOM):]
+        return True, text[len(BOM) :]
     return has_bom, text
 
 
@@ -50,7 +50,7 @@ def detect_newline(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
-def split_lines(text: str) -> List[str]:
+def split_lines(text: str) -> list[str]:
     """按 \r\n、\r、\n 切行并保留原行尾。
 
     与 str.splitlines 不同, 不把 \f、\v、\x1c-\x1e、\x85、U+2028 等

@@ -39,16 +39,3 @@ class ToolErrorCode:
     NETWORK_ERROR = "NETWORK_ERROR"  # 网络请求失败
     API_ERROR = "API_ERROR"  # API 调用失败
     RATE_LIMIT = "RATE_LIMIT"  # 速率限制
-
-    @classmethod
-    def get_all_codes(cls) -> list[str]:
-        """获取所有错误码"""
-        return [
-            value for name, value in vars(cls).items()
-            if not name.startswith('_') and isinstance(value, str)
-        ]
-
-    @classmethod
-    def is_valid_code(cls, code: str) -> bool:
-        """检查是否是有效的错误码"""
-        return code in cls.get_all_codes()

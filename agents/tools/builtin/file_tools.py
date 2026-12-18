@@ -5,25 +5,14 @@
 - WriteTool: 直接覆盖写入, 继承原有 BOM
 - EditTool: 精确唯一替换, 保留 BOM 与换行风格
 
-使用示例：
-```python
-from hello_agents import ToolRegistry
-from hello_agents.tools.builtin import ReadTool, WriteTool, EditTool
-
-registry = ToolRegistry()
-registry.register_tool(ReadTool(project_root="./"))
-registry.register_tool(WriteTool(project_root="./"))
-registry.register_tool(EditTool(project_root="./"))
-```
 """
 
-from typing import Dict, Any, List, Optional, TYPE_CHECKING
 from pathlib import Path
+from typing import Any
 
 from ..base import Tool, ToolParameter
-from ..response import ToolResponse
 from ..errors import ToolErrorCode
-
+from ..response import ToolResponse
 from .fs_paths import PathTool
 from .path_lock import path_lock
 from .text_io import (
@@ -34,9 +23,6 @@ from .text_io import (
     encode_text,
     split_lines,
 )
-
-if TYPE_CHECKING:
-    from ..registry import ToolRegistry
 
 
 class ReadTool(Tool, PathTool):
@@ -55,47 +41,43 @@ class ReadTool(Tool, PathTool):
     - limit: 最大行数（可选，默认 2000，仅文件有效）
     """
 
-    
     def __init__(
         self,
         project_root: str = ".",
-        working_dir: Optional[str] = None,
-        registry: Optional['ToolRegistry'] = None,
+        working_dir: str | None = None,
         policy_provider=None,
         approval=None,
     ):
         super().__init__(
-            name="Read",
-            description="读取文件内容或列出目录内容，支持行号范围和元数据缓存"
+            name="Read", description="读取文件内容或列出目录内容，支持行号范围和元数据缓存"
         )
         self._init_paths(project_root, working_dir, policy_provider, approval)
-        self.registry = registry
-    
-    def get_parameters(self) -> List[ToolParameter]:
+
+    def get_parameters(self) -> list[ToolParameter]:
         return [
             ToolParameter(
                 name="path",
                 type="string",
                 description="要读取的文件路径或目录路径（相对项目根目录）。如果是目录，将列出目录内容",
-                required=True
+                required=True,
             ),
             ToolParameter(
                 name="offset",
                 type="integer",
                 description="起始行号（从 0 开始，仅读取文件时有效）",
                 required=False,
-                default=0
+                default=0,
             ),
             ToolParameter(
                 name="limit",
                 type="integer",
                 description="最大行数（仅读取文件时有效）",
                 required=False,
-                default=2000
-            )
+                default=2000,
+            ),
         ]
-    
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         """执行文件读取或目录列表"""
         path = parameters.get("path")
         offset = parameters.get("offset", 0)
@@ -103,8 +85,7 @@ class ReadTool(Tool, PathTool):
 
         if not path:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: path"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: path"
             )
 
         try:
@@ -113,11 +94,10 @@ class ReadTool(Tool, PathTool):
             err = self._check_access("read", full_path)
             if err:
                 return err
-            
+
             if not full_path.exists():
                 return ToolResponse.error(
-                    code=ToolErrorCode.NOT_FOUND,
-                    message=f"路径 '{path}' 不存在"
+                    code=ToolErrorCode.NOT_FOUND, message=f"路径 '{path}' 不存在"
                 )
 
             # 如果是目录，返回目录列表
@@ -133,7 +113,7 @@ class ReadTool(Tool, PathTool):
             except NotUtf8Text:
                 return ToolResponse.error(
                     code=ToolErrorCode.BINARY_FILE,
-                    message=f"文件 '{path}' 不是 UTF-8 文本，无法读取"
+                    message=f"文件 '{path}' 不是 UTF-8 文本，无法读取",
                 )
             lines = split_lines(text)
 
@@ -144,8 +124,8 @@ class ReadTool(Tool, PathTool):
             if limit > 0:
                 lines = lines[:limit]
 
-            content = ''.join(lines)
-            size_bytes = len(text.encode('utf-8'))
+            content = "".join(lines)
+            size_bytes = len(text.encode("utf-8"))
 
             return ToolResponse.success(
                 text=f"读取 {len(lines)} 行（共 {total_lines} 行，{size_bytes} 字节）：\n{content}",
@@ -154,19 +134,17 @@ class ReadTool(Tool, PathTool):
                     "lines": len(lines),
                     "total_lines": total_lines,
                     "offset": offset,
-                    "limit": limit
-                }
+                    "limit": limit,
+                },
             )
-        
+
         except PermissionError:
             return ToolResponse.error(
-                code=ToolErrorCode.PERMISSION_DENIED,
-                message=f"无权限读取 '{path}'"
+                code=ToolErrorCode.PERMISSION_DENIED, message=f"无权限读取 '{path}'"
             )
         except Exception as e:
             return ToolResponse.error(
-                code=ToolErrorCode.INTERNAL_ERROR,
-                message=f"读取文件失败：{str(e)}"
+                code=ToolErrorCode.INTERNAL_ERROR, message=f"读取文件失败：{str(e)}"
             )
 
     def _list_directory(self, path: str, full_path: Path) -> ToolResponse:
@@ -177,7 +155,9 @@ class ReadTool(Tool, PathTool):
             total_dirs = 0
 
             # 获取目录下所有条目
-            for entry in sorted(full_path.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            for entry in sorted(
+                full_path.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())
+            ):
                 try:
                     # 获取条目信息
                     is_dir = entry.is_dir()
@@ -192,26 +172,28 @@ class ReadTool(Tool, PathTool):
                             size = entry.stat().st_size
                             size_str = self._format_size(size)
                             total_files += 1
-                        except:
+                        except OSError:
                             size_str = "?"
 
                     # 获取修改时间
                     try:
                         mtime = entry.stat().st_mtime
                         mtime_str = self._format_time(mtime)
-                    except:
+                    except OSError:
                         mtime_str = "?"
 
                     # 使用正斜杠作为路径分隔符（跨平台兼容）
                     relative_path = self._display_path(entry)
 
-                    entries.append({
-                        "name": name,
-                        "type": "directory" if is_dir else "file",
-                        "size": size_str,
-                        "mtime": mtime_str,
-                        "path": relative_path
-                    })
+                    entries.append(
+                        {
+                            "name": name,
+                            "type": "directory" if is_dir else "file",
+                            "size": size_str,
+                            "mtime": mtime_str,
+                            "path": relative_path,
+                        }
+                    )
                 except Exception:
                     # 跳过无法访问的条目
                     continue
@@ -223,7 +205,9 @@ class ReadTool(Tool, PathTool):
                 lines = [f"目录 '{path}' 包含 {total_files} 个文件，{total_dirs} 个目录：\n"]
                 for item in entries:
                     type_icon = "📁" if item["type"] == "directory" else "📄"
-                    lines.append(f"{type_icon} {item['name']:<40} {item['size']:>10} {item['mtime']}")
+                    lines.append(
+                        f"{type_icon} {item['name']:<40} {item['size']:>10} {item['mtime']}"
+                    )
                 text = "\n".join(lines)
 
             return ToolResponse.success(
@@ -233,24 +217,22 @@ class ReadTool(Tool, PathTool):
                     "entries": entries,
                     "total_files": total_files,
                     "total_dirs": total_dirs,
-                    "is_directory": True
-                }
+                    "is_directory": True,
+                },
             )
         except PermissionError:
             return ToolResponse.error(
-                code=ToolErrorCode.ACCESS_DENIED,
-                message=f"无权访问目录 '{path}'"
+                code=ToolErrorCode.ACCESS_DENIED, message=f"无权访问目录 '{path}'"
             )
         except Exception as e:
             return ToolResponse.error(
-                code=ToolErrorCode.INTERNAL_ERROR,
-                message=f"列出目录失败：{str(e)}"
+                code=ToolErrorCode.INTERNAL_ERROR, message=f"列出目录失败：{str(e)}"
             )
 
     def _format_size(self, size: int) -> str:
         """格式化文件大小"""
         value = float(size)
-        for unit in ['B', 'KB', 'MB', 'GB']:
+        for unit in ["B", "KB", "MB", "GB"]:
             if value < 1024.0:
                 return f"{value:.1f}{unit}"
             value /= 1024.0
@@ -259,6 +241,7 @@ class ReadTool(Tool, PathTool):
     def _format_time(self, timestamp: float) -> str:
         """格式化时间戳（兼容 Windows 和 Linux）"""
         from datetime import datetime
+
         dt = datetime.fromtimestamp(timestamp)
         return dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -278,53 +261,37 @@ class WriteTool(Tool, PathTool):
     - content: 文件内容
     """
 
-
     def __init__(
         self,
         project_root: str = ".",
-        working_dir: Optional[str] = None,
-        registry: Optional['ToolRegistry'] = None,
+        working_dir: str | None = None,
         policy_provider=None,
         approval=None,
     ):
-        super().__init__(
-            name="Write",
-            description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM"
-        )
+        super().__init__(name="Write", description="创建或覆盖文件；直接覆盖目标文件，保留原有 BOM")
         self._init_paths(project_root, working_dir, policy_provider, approval)
-        self.registry = registry
 
-    def get_parameters(self) -> List[ToolParameter]:
+    def get_parameters(self) -> list[ToolParameter]:
         return [
             ToolParameter(
-                name="path",
-                type="string",
-                description="文件路径（相对项目根目录）",
-                required=True
+                name="path", type="string", description="文件路径（相对项目根目录）", required=True
             ),
-            ToolParameter(
-                name="content",
-                type="string",
-                description="文件内容",
-                required=True
-            )
+            ToolParameter(name="content", type="string", description="文件内容", required=True),
         ]
 
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         """执行文件写入"""
         path = parameters.get("path")
         content = parameters.get("content")
 
         if not path:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: path"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: path"
             )
 
         if content is None:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: content"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: content"
             )
 
         try:
@@ -341,7 +308,7 @@ class WriteTool(Tool, PathTool):
                     except NotUtf8Text:
                         return ToolResponse.error(
                             code=ToolErrorCode.BINARY_FILE,
-                            message=f"文件 '{path}' 不是 UTF-8 文本，无法写入"
+                            message=f"文件 '{path}' 不是 UTF-8 文本，无法写入",
                         )
                 else:
                     full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -352,21 +319,16 @@ class WriteTool(Tool, PathTool):
 
             return ToolResponse.success(
                 text=f"成功写入 {path} ({len(payload)} 字节)",
-                data={
-                    "written": True,
-                    "size_bytes": len(payload)
-                }
+                data={"written": True, "size_bytes": len(payload)},
             )
 
         except PermissionError:
             return ToolResponse.error(
-                code=ToolErrorCode.PERMISSION_DENIED,
-                message=f"无权限写入 '{path}'"
+                code=ToolErrorCode.PERMISSION_DENIED, message=f"无权限写入 '{path}'"
             )
         except Exception as e:
             return ToolResponse.error(
-                code=ToolErrorCode.INTERNAL_ERROR,
-                message=f"写入文件失败：{str(e)}"
+                code=ToolErrorCode.INTERNAL_ERROR, message=f"写入文件失败：{str(e)}"
             )
 
 
@@ -386,45 +348,36 @@ class EditTool(Tool, PathTool):
     - new_string: 替换后的内容
     """
 
-
     def __init__(
         self,
         project_root: str = ".",
-        working_dir: Optional[str] = None,
-        registry: Optional['ToolRegistry'] = None,
+        working_dir: str | None = None,
         policy_provider=None,
         approval=None,
     ):
-        super().__init__(
-            name="Edit",
-            description="精确替换文件内容；保留原有 BOM 与换行风格"
-        )
+        super().__init__(name="Edit", description="精确替换文件内容；保留原有 BOM 与换行风格")
         self._init_paths(project_root, working_dir, policy_provider, approval)
-        self.registry = registry
 
-    def get_parameters(self) -> List[ToolParameter]:
+    def get_parameters(self) -> list[ToolParameter]:
         return [
             ToolParameter(
                 name="path",
                 type="string",
                 description="要编辑的文件路径（相对项目根目录）",
-                required=True
+                required=True,
             ),
             ToolParameter(
                 name="old_string",
                 type="string",
                 description="要替换的内容（必须唯一匹配；为空时仅用于创建新文件）",
-                required=True
+                required=True,
             ),
             ToolParameter(
-                name="new_string",
-                type="string",
-                description="替换后的内容",
-                required=True
-            )
+                name="new_string", type="string", description="替换后的内容", required=True
+            ),
         ]
 
-    def run(self, parameters: Dict[str, Any]) -> ToolResponse:
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
         """执行文件编辑"""
         path = parameters.get("path")
         old_string = parameters.get("old_string")
@@ -432,20 +385,17 @@ class EditTool(Tool, PathTool):
 
         if not path:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: path"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: path"
             )
 
         if old_string is None:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: old_string"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: old_string"
             )
 
         if new_string is None:
             return ToolResponse.error(
-                code=ToolErrorCode.INVALID_PARAM,
-                message="缺少必需参数: new_string"
+                code=ToolErrorCode.INVALID_PARAM, message="缺少必需参数: new_string"
             )
 
         try:
@@ -460,14 +410,11 @@ class EditTool(Tool, PathTool):
                 exists = full_path.exists()
 
                 if old_string == "":
-                    return self._create_with_empty_old(
-                        path, full_path, exists, new_string
-                    )
+                    return self._create_with_empty_old(path, full_path, exists, new_string)
 
                 if not exists:
                     return ToolResponse.error(
-                        code=ToolErrorCode.NOT_FOUND,
-                        message=f"文件 '{path}' 不存在"
+                        code=ToolErrorCode.NOT_FOUND, message=f"文件 '{path}' 不存在"
                     )
 
                 try:
@@ -475,7 +422,7 @@ class EditTool(Tool, PathTool):
                 except NotUtf8Text:
                     return ToolResponse.error(
                         code=ToolErrorCode.BINARY_FILE,
-                        message=f"文件 '{path}' 不是 UTF-8 文本，无法编辑"
+                        message=f"文件 '{path}' 不是 UTF-8 文本，无法编辑",
                     )
 
                 newline = detect_newline(content)
@@ -486,35 +433,31 @@ class EditTool(Tool, PathTool):
                 if matches != 1:
                     return ToolResponse.error(
                         code=ToolErrorCode.INVALID_PARAM,
-                        message=f"old_string 必须唯一匹配文件内容。找到 {matches} 处匹配。"
+                        message=f"old_string 必须唯一匹配文件内容。找到 {matches} 处匹配。",
                     )
 
                 updated = content.replace(probe, aligned_new, 1)
                 payload = encode_text(updated, has_bom)
                 full_path.write_bytes(payload)
-                changed_bytes = len(aligned_new.encode('utf-8')) - len(probe.encode('utf-8'))
+                changed_bytes = len(aligned_new.encode("utf-8")) - len(probe.encode("utf-8"))
 
             return ToolResponse.success(
                 text=f"成功编辑 {path} (变化 {changed_bytes:+d} 字节)",
-                data={
-                    "modified": True,
-                    "changed_bytes": changed_bytes
-                }
+                data={"modified": True, "changed_bytes": changed_bytes},
             )
 
         except PermissionError:
             return ToolResponse.error(
-                code=ToolErrorCode.PERMISSION_DENIED,
-                message=f"无权限编辑 '{path}'"
+                code=ToolErrorCode.PERMISSION_DENIED, message=f"无权限编辑 '{path}'"
             )
         except Exception as e:
             return ToolResponse.error(
-                code=ToolErrorCode.INTERNAL_ERROR,
-                message=f"编辑文件失败：{str(e)}"
+                code=ToolErrorCode.INTERNAL_ERROR, message=f"编辑文件失败：{str(e)}"
             )
 
-    def _create_with_empty_old(self, path, full_path: Path, exists: bool,
-                               new_string: str) -> ToolResponse:
+    def _create_with_empty_old(
+        self, path, full_path: Path, exists: bool, new_string: str
+    ) -> ToolResponse:
         """old_string 为空: 只用于创建新文件, 已存在则拒绝。"""
         if exists:
             return ToolResponse.error(
@@ -522,12 +465,12 @@ class EditTool(Tool, PathTool):
                 message=(
                     f"文件 '{path}' 已存在，old_string 不能为空。"
                     "请给出要替换的原文，或改用 Write 做整文件替换。"
-                )
+                ),
             )
         full_path.parent.mkdir(parents=True, exist_ok=True)
         payload = encode_text(new_string, False)
         full_path.write_bytes(payload)
         return ToolResponse.success(
             text=f"已创建 {path} ({len(payload)} 字节)",
-            data={"modified": True, "created": True, "size_bytes": len(payload)}
+            data={"modified": True, "created": True, "size_bytes": len(payload)},
         )

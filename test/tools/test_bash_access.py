@@ -1,4 +1,5 @@
 """Bash 接入内核沙箱：读写根来自同一策略，开关与 fail-closed。"""
+
 import os
 import shutil
 import tempfile
@@ -11,9 +12,7 @@ from agents.security import SecurityState
 from agents.tools.builtin.bash_tool import BashTool
 from agents.tools.response import ToolStatus
 
-pytestmark = pytest.mark.skipif(
-    not LandlockBackend().available(), reason="landlock unavailable"
-)
+pytestmark = pytest.mark.skipif(not LandlockBackend().available(), reason="landlock unavailable")
 
 
 @pytest.fixture

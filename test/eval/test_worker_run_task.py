@@ -1,4 +1,5 @@
 """worker 单实例 run_task：任务/结果契约与安全开关。"""
+
 from types import SimpleNamespace
 
 import pytest

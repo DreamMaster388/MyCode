@@ -3,11 +3,12 @@
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, Any
+from typing import Any
 
 
 class StreamEventType(Enum):
     """流式事件类型"""
+
     AGENT_FINISH = "agent_finish"
     TOOL_CALL_START = "tool_call_start"
     TOOL_CALL_FINISH = "tool_call_finish"
@@ -19,17 +20,13 @@ class StreamEventType(Enum):
 @dataclass
 class StreamEvent:
     """流式事件"""
+
     type: StreamEventType
     timestamp: float
     agent_name: str
-    data: Dict[str, Any]
+    data: dict[str, Any]
 
     @classmethod
-    def create(cls, event_type: StreamEventType, agent_name: str, **data) -> 'StreamEvent':
+    def create(cls, event_type: StreamEventType, agent_name: str, **data) -> "StreamEvent":
         """创建事件"""
-        return cls(
-            type=event_type,
-            timestamp=time.time(),
-            agent_name=agent_name,
-            data=data
-        )
+        return cls(type=event_type, timestamp=time.time(), agent_name=agent_name, data=data)

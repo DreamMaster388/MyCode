@@ -3,13 +3,13 @@
 写与编辑工具在同一张锁表上按目标实路径加锁, 让同一文件的写入串行执行,
 不同文件互不影响。锁对象不回收: 每个被写过的路径只留一个小对象。
 """
+
 from __future__ import annotations
 
 import threading
 from contextlib import contextmanager
-from typing import Dict
 
-_locks: Dict[str, threading.Lock] = {}
+_locks: dict[str, threading.Lock] = {}
 _registry_guard = threading.Lock()
 
 

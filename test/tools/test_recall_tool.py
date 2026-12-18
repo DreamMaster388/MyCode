@@ -1,5 +1,4 @@
 """Recall 工具：按 HistoryManager 消息列表下标召回完整消息或内容切片。"""
-import pytest
 
 from agents.context.history import HistoryManager
 from agents.core.message import Message

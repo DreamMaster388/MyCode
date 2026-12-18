@@ -6,4 +6,3 @@ class BaselineError(RuntimeError):
 
 
 __all__ = ["BaselineError"]
-

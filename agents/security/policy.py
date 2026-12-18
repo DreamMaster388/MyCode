@@ -1,4 +1,5 @@
 """唯一的安全判定：一份策略 + 一个 decide。"""
+
 from __future__ import annotations
 
 import os
