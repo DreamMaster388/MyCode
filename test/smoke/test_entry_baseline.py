@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config
 from eval import container_runner
 
@@ -25,7 +26,6 @@ class _FakeSandbox:
 
 class _FakeAgent:
     def __init__(self):
-        self._session_metadata = {}
         self.diagnostics = {
             "tool_calls": {},
             "bash_calls": 0,
@@ -36,7 +36,14 @@ class _FakeAgent:
         }
 
     def run(self, text):
-        return "done"
+        return RunResult(
+            final_text="done",
+            status=RunStatus.SUCCESS,
+            steps=0,
+            duration_seconds=0.0,
+            usage=RunUsage(),
+            context_usage={"categories": {}, "tools": {}, "summary_calls": 0},
+        )
 
 
 def test_worker_entry_runs_single_instance(monkeypatch):

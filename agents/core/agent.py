@@ -6,6 +6,7 @@ from .llm import HelloAgentsLLM
 from .message import Message
 
 if TYPE_CHECKING:
+    from ..agent.run import RunResult
     from ..tools.registry import ToolRegistry
     from ..tools.result import ToolCallResult
 
@@ -66,19 +67,9 @@ class Agent(ABC):
                 },
             )
 
-        # 会话元数据
-        from datetime import datetime
-
-        self._session_metadata = {
-            "created_at": datetime.now().isoformat(),
-            "total_tokens": 0,
-            "total_steps": 0,
-            "duration_seconds": 0,
-        }
-
     @abstractmethod
-    def run(self, input_text: str, **kwargs) -> str:
-        """运行Agent（同步版本）"""
+    def run(self, input_text: str, **kwargs) -> "RunResult":
+        """运行Agent（非流式入口），返回本次运行结果"""
         pass
 
     def add_message(self, message: Message):

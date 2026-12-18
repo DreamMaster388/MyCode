@@ -88,8 +88,7 @@ def test_tool_area_aggregates_args_and_result_by_name():
     )
     agent = _agent(llm)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    usage = agent.run("fix it").context_usage
 
     assert usage["tools"]["Noop"]["calls"] == 1
     assert usage["tools"]["Noop"]["input_tokens"] > 0
@@ -117,8 +116,7 @@ def test_unknown_tool_and_argument_error_still_count():
     )
     agent = _agent(llm)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    usage = agent.run("fix it").context_usage
 
     assert usage["tools"]["Noop"]["calls"] == 1
     assert usage["tools"]["Ghost"]["calls"] == 1
@@ -129,8 +127,7 @@ def test_unknown_tool_and_argument_error_still_count():
 def test_tool_tokens_accumulate_when_context_is_resent():
     def _tokens(rounds):
         agent = _agent(_FakeLLM(rounds))
-        agent.run("fix it")
-        return agent._session_metadata["context_usage"]["tools"]["Noop"]["input_tokens"]
+        return agent.run("fix it").context_usage["tools"]["Noop"]["input_tokens"]
 
     one_call = _tokens(
         [

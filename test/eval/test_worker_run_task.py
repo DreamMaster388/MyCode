@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config, ConfigError
 from eval import container_runner
 
@@ -26,8 +27,8 @@ class _FakeSandbox:
 
 
 class _FakeAgent:
-    def __init__(self, meta):
-        self._session_metadata = meta
+    def __init__(self, result: RunResult):
+        self._result = result
         self.diagnostics = {
             "tool_calls": {"Read": 1},
             "bash_calls": 0,
@@ -40,7 +41,40 @@ class _FakeAgent:
 
     def run(self, text):
         self.prompts.append(text)
-        return "done"
+        return self._result
+
+
+def _agent_result(
+    *,
+    steps=3,
+    input_tokens=10,
+    output_tokens=2,
+    cached_tokens=0,
+    cache_hit_available=True,
+    duration_seconds=1.0,
+    context_usage=None,
+    status=RunStatus.SUCCESS,
+    final_text="done",
+):
+    usage = RunUsage()
+    usage.record(
+        {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+            "cache_hit_tokens": cached_tokens,
+            "cache_hit_available": cache_hit_available,
+        }
+    )
+    return RunResult(
+        final_text=final_text,
+        status=status,
+        steps=steps,
+        duration_seconds=duration_seconds,
+        usage=usage,
+        context_usage=context_usage
+        or {"categories": {"system": 1}, "tools": {}, "summary_calls": 0},
+    )
 
 
 def _config(**overrides) -> Config:
@@ -73,21 +107,21 @@ def _task():
 
 def test_run_task_returns_single_instance_result(monkeypatch):
     captured = {}
-    meta = {
-        "total_steps": 3,
-        "total_tokens": 12,
-        "input_tokens": 10,
-        "output_tokens": 2,
-        "cached_tokens": 0,
-        "cache_hit_available": True,
-        "duration_seconds": 1.0,
-        "context_usage": {
-            "categories": {"system": 1},
-            "tools": {},
-            "summary_calls": 0,
-        },
-    }
-    fake_agent = _FakeAgent(meta)
+    fake_agent = _FakeAgent(
+        _agent_result(
+            steps=3,
+            input_tokens=10,
+            output_tokens=2,
+            cached_tokens=0,
+            cache_hit_available=True,
+            duration_seconds=1.0,
+            context_usage={
+                "categories": {"system": 1},
+                "tools": {},
+                "summary_calls": 0,
+            },
+        )
+    )
 
     def fake_build_agent(config, sandbox):
         captured["config"] = config

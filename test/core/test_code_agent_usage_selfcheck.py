@@ -56,23 +56,19 @@ def _agent(max_steps=1):
     )
 
 
-def _meta(agent):
-    return agent._session_metadata
-
-
 def test_conclude_usage_is_counted():
     """max_steps 触顶时收尾调用是真实花费，必须计入总量；tokens 仍等于输入+输出。"""
     agent = _agent(max_steps=1)
-    agent.run("fix it")
+    result = agent.run("fix it")
 
-    meta = _meta(agent)
-    assert meta["total_steps"] == 1
+    assert result.steps == 1
     assert agent.llm.conclude_calls == 1
-    assert meta["input_tokens"] == 300  # 100（主循环）+ 200（收尾）
-    assert meta["output_tokens"] == 30  # 10 + 20
-    assert meta["total_tokens"] == meta["input_tokens"] + meta["output_tokens"] == 330
-    assert meta["cached_tokens"] == 40
-    assert meta["cache_hit_available"] is True
+    assert result.usage.input_tokens == 300  # 100（主循环）+ 200（收尾）
+    assert result.usage.output_tokens == 30  # 10 + 20
+    assert result.usage.total_tokens == 330
+    assert result.usage.total_tokens == result.usage.input_tokens + result.usage.output_tokens
+    assert result.usage.cached_tokens == 40
+    assert result.usage.cache_hit_available is True
 
 
 def test_conclude_failure_does_not_flip_cache_marker():
@@ -87,9 +83,8 @@ def test_conclude_failure_does_not_flip_cache_marker():
 
     agent = _agent(max_steps=1)
     agent.llm = FailingConcludeLLM()
-    agent.run("fix it")
+    result = agent.run("fix it")
 
-    meta = _meta(agent)
-    assert meta["input_tokens"] == 100
-    assert meta["total_tokens"] == 110
-    assert meta["cache_hit_available"] is True
+    assert result.usage.input_tokens == 100
+    assert result.usage.total_tokens == 110
+    assert result.usage.cache_hit_available is True

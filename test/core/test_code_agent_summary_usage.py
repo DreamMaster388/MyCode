@@ -137,7 +137,7 @@ def _seed_history(agent):
 
 def _run(agent):
     events = list(agent.stream_run("fix it"))
-    return events, agent._session_metadata
+    return events, events[-1].data["result"]
 
 
 def _anchor(agent: CodeAgent, prompt_tokens: int, history_max_id: int) -> None:
@@ -165,16 +165,16 @@ def test_summary_usage_is_counted_in_run_totals(capsys):
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
     assert llm.summary_calls == 1
     assert llm.main_calls == 1
-    assert meta["input_tokens"] == 17
-    assert meta["output_tokens"] == 4
-    assert meta["total_tokens"] == 21
-    assert meta["cached_tokens"] == 2
-    assert meta["cache_hit_available"] is True
-    assert meta["total_steps"] == 1
+    assert result.usage.input_tokens == 17
+    assert result.usage.output_tokens == 4
+    assert result.usage.total_tokens == 21
+    assert result.usage.cached_tokens == 2
+    assert result.usage.cache_hit_available is True
+    assert result.steps == 1
     summary_events = [event for event in recorder.events if event[0] == "summary"]
     assert len(summary_events) == 1
     payload = summary_events[0][1]
@@ -192,12 +192,12 @@ def test_summary_empty_usage_marks_cache_unavailable():
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["input_tokens"] == 10
-    assert meta["output_tokens"] == 1
-    assert meta["total_tokens"] == 11
-    assert meta["cache_hit_available"] is False
+    assert result.usage.input_tokens == 10
+    assert result.usage.output_tokens == 1
+    assert result.usage.total_tokens == 11
+    assert result.usage.cache_hit_available is False
 
 
 def test_summary_without_real_usage_does_not_flip_cache_marker():
@@ -211,13 +211,13 @@ def test_summary_without_real_usage_does_not_flip_cache_marker():
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
     assert llm.summary_calls == 1
-    assert meta["input_tokens"] == 10
-    assert meta["output_tokens"] == 1
-    assert meta["total_tokens"] == 11
-    assert meta["cache_hit_available"] is True
+    assert result.usage.input_tokens == 10
+    assert result.usage.output_tokens == 1
+    assert result.usage.total_tokens == 11
+    assert result.usage.cache_hit_available is True
     summary_events = [event for event in recorder.events if event[0] == "summary"]
     assert len(summary_events) == 1
     assert summary_events[0][1]["degraded"] is True
@@ -236,15 +236,15 @@ def test_summary_usage_is_included_in_run_budget():
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    events, meta = _run(agent)
+    events, result = _run(agent)
 
-    assert events[-1].data["status"] == "budget"
+    assert events[-1].data["result"].status == "budget"
     assert llm.summary_calls == 2
     assert llm.conclude_calls == 1
-    assert meta["input_tokens"] == 35
-    assert meta["output_tokens"] == 2
-    assert meta["total_tokens"] == 37
-    assert meta["total_steps"] == 1
+    assert result.usage.input_tokens == 35
+    assert result.usage.output_tokens == 2
+    assert result.usage.total_tokens == 37
+    assert result.steps == 1
 
 
 def test_summary_usage_from_conclude_build_is_counted():
@@ -259,15 +259,15 @@ def test_summary_usage_from_conclude_build_is_counted():
     agent.trace_logger = recorder
     _seed_history(agent)
 
-    events, meta = _run(agent)
+    events, result = _run(agent)
 
-    assert events[-1].data["status"] == "max_steps"
+    assert events[-1].data["result"].status == "max_steps"
     assert llm.summary_calls == 2
     assert llm.conclude_calls == 1
-    assert meta["input_tokens"] == 70
-    assert meta["output_tokens"] == 8
-    assert meta["total_tokens"] == 78
-    assert meta["total_steps"] == 1
+    assert result.usage.input_tokens == 70
+    assert result.usage.output_tokens == 8
+    assert result.usage.total_tokens == 78
+    assert result.steps == 1
     summary_events = [event for event in recorder.events if event[0] == "summary"]
     assert len(summary_events) == 2
     assert summary_events[0][1]["mode"] == "normal"

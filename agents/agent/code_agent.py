@@ -10,7 +10,7 @@ from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
 from ..tools.result import ToolCallResult
-from .run import RunUsage
+from .run import RunResult, RunStatus, RunUsage
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
     "You are a coding assistant operating in the user's local working directory. "
@@ -61,13 +61,15 @@ class CodeAgent(Agent):
         self._run_index = 0
 
     # ------------- 主循环 -------------
-    def run(self, input_text: str, **kwargs) -> str:
-        """运行 CodeAgent（非流式兼容入口，内部消费 stream_run）"""
-        final_text = ""
+    def run(self, input_text: str, **kwargs) -> RunResult:
+        """运行 CodeAgent（非流式入口，内部消费 stream_run）"""
+        result: RunResult | None = None
         for ev in self.stream_run(input_text, **kwargs):
             if ev.type == StreamEventType.AGENT_FINISH:
-                final_text = ev.data.get("final_text", "")
-        return final_text
+                result = ev.data["result"]
+        if result is None:
+            raise RuntimeError("stream_run 未产出 AGENT_FINISH 结果")
+        return result
 
     def stream_run(self, input_text: str, **kwargs) -> Iterator[StreamEvent]:
         """流式运行 CodeAgent agentic 循环
@@ -76,7 +78,7 @@ class CodeAgent(Agent):
             StreamEvent:
             - THINKING:   思考过程增量
             - LLM_CHUNK:  正文增量
-            - AGENT_FINISH: 最终结果（data.final_text / data.status）
+            - AGENT_FINISH: 运行结束，data.result 为本次 RunResult
         """
 
         from datetime import datetime
@@ -93,7 +95,7 @@ class CodeAgent(Agent):
         self._record_llm_message({"role": "user", "content": input_text})
 
         final_text = ""
-        status = "success"
+        status = RunStatus.SUCCESS
         step = 0
 
         def _consume_summary(outcome, summary_step: int) -> None:
@@ -156,7 +158,7 @@ class CodeAgent(Agent):
             except Exception as e:
                 tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
-                status = "error"
+                status = RunStatus.ERROR
                 yield StreamEvent.create(
                     StreamEventType.ERROR,
                     self.name,
@@ -196,7 +198,7 @@ class CodeAgent(Agent):
             # 2) 自然终止: 没有工具调用，模型输出就是最终答案
             if not final_calls:
                 final_text = content or "抱歉, 我无法完成该任务"
-                status = "success"
+                status = RunStatus.SUCCESS
                 break
 
             # 3) 把助手消息同步进历史（下一次请求由 builder 带出）
@@ -282,7 +284,7 @@ class CodeAgent(Agent):
                     schemas, step, run_index, run_usage, tracker, **kwargs
                 )
                 _consume_summary(conclude_built.summary, step + 1)
-                status = "budget"
+                status = RunStatus.BUDGET
                 break
         else:
             # while 未 break，达到最大步数
@@ -290,43 +292,39 @@ class CodeAgent(Agent):
                 schemas, step, run_index, run_usage, tracker, **kwargs
             )
             _consume_summary(conclude_built.summary, step + 1)
-            status = "max_steps"
+            status = RunStatus.MAX_STEPS
 
         # ------------ 运行结束 -------------
         # 保存到历史：final_text 是本次运行的最后一条消息（id 最后）
         self._record_llm_message({"role": "assistant", "content": final_text})
-        self._session_metadata["context_usage"] = tracker.to_dict()
-        self._session_metadata["total_steps"] = step
-        self._session_metadata["total_tokens"] = run_usage.total_tokens
-        self._session_metadata["input_tokens"] = run_usage.input_tokens
-        self._session_metadata["output_tokens"] = run_usage.output_tokens
-        self._session_metadata["cached_tokens"] = run_usage.cached_tokens
-        self._session_metadata["cache_hit_available"] = run_usage.cache_hit_available
-        self._session_metadata["duration_seconds"] = (
-            datetime.now() - session_started
-        ).total_seconds()
+        result = RunResult(
+            final_text=final_text,
+            status=status,
+            steps=step,
+            duration_seconds=(datetime.now() - session_started).total_seconds(),
+            usage=run_usage,
+            context_usage=tracker.to_dict(),
+        )
 
         self._log(
             "session_end",
             {
-                "duration": (datetime.now() - session_started).total_seconds(),
-                "total_steps": step,
-                "total_tokens": run_usage.total_tokens,
-                "input_tokens": run_usage.input_tokens,
-                "output_tokens": run_usage.output_tokens,
-                "cached_tokens": run_usage.cached_tokens,
-                "status": status,
+                "duration": result.duration_seconds,
+                "total_steps": result.steps,
+                "total_tokens": result.usage.total_tokens,
+                "input_tokens": result.usage.input_tokens,
+                "output_tokens": result.usage.output_tokens,
+                "cached_tokens": result.usage.cached_tokens,
+                "status": result.status.value,
             },
-            step=step,
+            step=result.steps,
             run=run_index,
         )
 
         yield StreamEvent.create(
             StreamEventType.AGENT_FINISH,
             self.name,
-            final_text=final_text,
-            status=status,
-            step=step,
+            result=result,
         )
 
     # -------------------- 终止兜底（修复残渣 bug） --------------------

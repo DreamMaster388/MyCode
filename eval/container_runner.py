@@ -208,7 +208,7 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
 
         t0 = time.time()
         agent = build_worker_agent(config, sandbox)
-        final_text = agent.run(problem)
+        result = agent.run(problem)
         patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
         patch = patch_res.out if patch_res.ok else ""
         if not patch_res.ok:
@@ -216,30 +216,29 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
                 f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
             )
 
-        meta = agent._session_metadata
         diag = dict(agent.diagnostics)
         diag["edited_files"] = sorted(diag["edited_files"])
         diag["context_flags"] = _worker_context_flags(config)
         diag["tools"] = _enabled_container_tools(config)
-        diag["cache_hit_available"] = bool(meta.get("cache_hit_available", False))
-        input_tokens = int(meta.get("input_tokens", 0) or 0)
-        output_tokens = int(meta.get("output_tokens", 0) or 0)
-        cached_tokens = int(meta.get("cached_tokens", 0) or 0)
+        diag["cache_hit_available"] = bool(result.usage.cache_hit_available)
+        input_tokens = result.usage.input_tokens
+        output_tokens = result.usage.output_tokens
+        cached_tokens = result.usage.cached_tokens
         base.update(
             {
                 "status": "ok",
                 "model_patch": patch,
                 "patch_bytes": len(patch.encode("utf-8")),
-                "steps": meta.get("total_steps", 0),
-                "tokens": meta.get("total_tokens", 0),
+                "steps": result.steps,
+                "tokens": result.usage.total_tokens,
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "cached_tokens": cached_tokens,
-                "context_usage": meta.get("context_usage") or empty_context_usage(),
-                "llm_requests": int(meta.get("total_steps", 0) or 0),
+                "context_usage": result.context_usage,
+                "llm_requests": int(result.steps or 0),
                 "total_cost": round(estimate_cost(input_tokens, output_tokens, cached_tokens), 6),
                 "duration_seconds": round(time.time() - t0, 3),
-                "final_text": (final_text or "")[:2000],
+                "final_text": (result.final_text or "")[:2000],
                 "diagnostics": diag,
             }
         )

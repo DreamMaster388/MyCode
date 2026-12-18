@@ -1,11 +1,35 @@
-"""RunUsage - 一次 run 的模型用量记账。
+"""运行用量与运行结果。
 
-运行级状态：每次 stream_run 新建一个实例，按调用顺序登记主循环、摘要、收尾的调用 usage。
+运行级状态与结果：每次 stream_run 新建 RunUsage，按调用顺序登记主循环、摘要、收尾的调用 usage；
+运行结束时构造一次 RunResult 作为对外结果。
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import Enum
 from typing import Any
+
+
+class RunStatus(str, Enum):
+    """一次运行的结束原因；值即既有 session_end 使用的字符串。"""
+
+    SUCCESS = "success"
+    ERROR = "error"
+    BUDGET = "budget"
+    MAX_STEPS = "max_steps"
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """一次运行结束后的完整结果。"""
+
+    final_text: str
+    status: RunStatus
+    steps: int
+    duration_seconds: float
+    usage: RunUsage
+    context_usage: dict[str, Any]
 
 
 class RunUsage:
@@ -60,4 +84,4 @@ class RunUsage:
         return bool(self._cache_available and self._usage_rounds > 0)
 
 
-__all__ = ["RunUsage"]
+__all__ = ["RunResult", "RunStatus", "RunUsage"]
