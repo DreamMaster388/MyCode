@@ -108,9 +108,15 @@
 
 ## 运行用量（RunUsage）
 
-`agents/agent/run.py` 的 `RunUsage`，一次 `stream_run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，对外只通过 `_session_metadata` 的扁平键与 `session_end` 事件体现。
+`agents/agent/run.py` 的 `RunUsage`，一次 `stream_run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，对外作为 `RunResult.usage` 暴露，Trace 的 `session_end` 与 worker 结果都从它取值。
 
 避免使用：用量统计（裸称，与 `ContextUsageTracker` 混淆）、token 计数。
+
+## 运行结果（RunResult）
+
+`agents/agent/run.py` 的冻结 dataclass `RunResult`，一次运行结束后的完整结果：最终回答 `final_text`、结束原因 `status`（`RunStatus`，`str, Enum`，四值：`SUCCESS` / `ERROR` / `BUDGET` / `MAX_STEPS`，对应自然结束或未触上限、LLM 调用失败、token 预算耗尽、步数上限）、执行步数 `steps`、耗时 `duration_seconds`、运行用量 `usage`（本次 `RunUsage` 实例）与上下文用量归因 `context_usage`（归因器 `to_dict()` 的 dict）。`CodeAgent` 在运行结束处只构造一次：流式结束事件 `AGENT_FINISH` 的 `data` 只带 `result`，Trace 的 `session_end` 从它取字段拼现有 payload（`status` 按 `.value` 输出原字符串），`run()` 直接返回它，worker 也只从它取值。
+
+避免使用：运行记录、会话元数据（指代本对象时）、结束状态（过泛）。
 
 ## 上下文用量归因（ContextUsageTracker）
 

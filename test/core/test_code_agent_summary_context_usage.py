@@ -146,15 +146,15 @@ def test_summary_message_and_call_are_separate_categories():
         51,
     )
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert usage["summary_calls"] == 1
     assert usage["categories"]["summary_call"] == 40
     assert usage["categories"]["summary_message"] > 0
     assert sum(usage["categories"].values()) == 140
-    assert agent._session_metadata["input_tokens"] == 140
-    assert agent._session_metadata["total_steps"] == 1
+    assert result.usage.input_tokens == 140
+    assert result.steps == 1
 
 
 def test_trigger_without_real_summary_call_counts_but_costs_zero():
@@ -172,14 +172,14 @@ def test_trigger_without_real_summary_call_counts_but_costs_zero():
         51,
     )
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert usage["summary_calls"] == 1
     assert usage["categories"]["summary_call"] == 0
     assert usage["categories"]["summary_message"] > 0
     assert sum(usage["categories"].values()) == 100
-    assert agent._session_metadata["input_tokens"] == 100
+    assert result.usage.input_tokens == 100
 
 
 def test_conclude_instruction_is_its_own_category():
@@ -190,14 +190,14 @@ def test_conclude_instruction_is_its_own_category():
     )
     agent = _agent(llm, _config(), max_steps=1)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert usage["summary_calls"] == 0
     assert usage["categories"]["conclude_instruction"] > 0
     assert sum(usage["categories"].values()) == 150
-    assert agent._session_metadata["input_tokens"] == 150
-    assert agent._session_metadata["total_steps"] == 1
+    assert result.usage.input_tokens == 150
+    assert result.steps == 1
     assert usage["tools"]["Noop"]["calls"] == 1
 
 
@@ -211,11 +211,11 @@ def test_summary_triggered_by_conclude_build_is_counted():
     agent = _agent(llm, _summary_config(), max_steps=1)
     _seed_history(agent)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert llm.summary_calls == 2
     assert usage["summary_calls"] == 2
     assert usage["categories"]["summary_call"] == 80
     assert sum(usage["categories"].values()) == 230
-    assert agent._session_metadata["input_tokens"] == 230
+    assert result.usage.input_tokens == 230

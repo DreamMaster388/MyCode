@@ -76,7 +76,7 @@ def _agent(rounds, max_steps=6):
 
 def _run(agent):
     events = list(agent.stream_run("fix it"))
-    return events, agent._session_metadata
+    return events, events[-1].data["result"]
 
 
 # =================================================================== R1 ====
@@ -91,24 +91,24 @@ def test_r1_stream_run_accumulates_input_output_cached_tokens():
         ]
     )
 
-    events, meta = _run(agent)
+    events, result = _run(agent)
 
-    assert meta["input_tokens"] == 150
-    assert meta["output_tokens"] == 30
-    assert meta["cached_tokens"] == 40
-    assert meta["cache_hit_available"] is True
+    assert result.usage.input_tokens == 150
+    assert result.usage.output_tokens == 30
+    assert result.usage.cached_tokens == 40
+    assert result.usage.cache_hit_available is True
     assert events[-1].type.value == "agent_finish"
 
 
 def test_r1_no_usage_rounds_keep_metrics_zero():
     agent = _agent([[_done({})]])
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["input_tokens"] == 0
-    assert meta["output_tokens"] == 0
-    assert meta["cached_tokens"] == 0
-    assert meta["total_tokens"] == 0
+    assert result.usage.input_tokens == 0
+    assert result.usage.output_tokens == 0
+    assert result.usage.cached_tokens == 0
+    assert result.usage.total_tokens == 0
 
 
 # =================================================================== R5 ====
@@ -130,10 +130,10 @@ def test_r5_total_steps_counts_each_llm_round():
         max_steps=6,
     )
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
     assert llm.calls == 2
-    assert meta["total_steps"] == 2
+    assert result.steps == 2
 
 
 # =================================================================== R8 ====
@@ -148,9 +148,9 @@ def test_r8_total_tokens_equals_input_plus_output():
         ]
     )
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["total_tokens"] == meta["input_tokens"] + meta["output_tokens"]
+    assert result.usage.total_tokens == result.usage.input_tokens + result.usage.output_tokens
 
 
 # =================================================================== R3 ====
@@ -167,10 +167,10 @@ def test_r3_missing_cache_fields_record_zero_and_unavailable():
     }
     agent = _agent([[_done(usage_without_cache)]])
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["cached_tokens"] == 0
-    assert meta["cache_hit_available"] is False
+    assert result.usage.cached_tokens == 0
+    assert result.usage.cache_hit_available is False
 
 
 def test_r3_one_round_reports_cache_unavailable():
@@ -181,9 +181,9 @@ def test_r3_one_round_reports_cache_unavailable():
         ]
     )
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["cache_hit_available"] is False
+    assert result.usage.cache_hit_available is False
 
 
 # ============================================================ 流式降级 ====
@@ -193,13 +193,13 @@ def test_r3_one_round_reports_cache_unavailable():
 def test_stream_usage_missing_degrades_to_zero_and_unavailable():
     agent = _agent([[_done({})]])
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["total_steps"] == 1
-    assert meta["input_tokens"] == 0
-    assert meta["output_tokens"] == 0
-    assert meta["cached_tokens"] == 0
-    assert meta["cache_hit_available"] is False
+    assert result.steps == 1
+    assert result.usage.input_tokens == 0
+    assert result.usage.output_tokens == 0
+    assert result.usage.cached_tokens == 0
+    assert result.usage.cache_hit_available is False
 
 
 def test_any_round_without_usage_marks_cache_unavailable():
@@ -211,10 +211,10 @@ def test_any_round_without_usage_marks_cache_unavailable():
         ]
     )
 
-    _, meta = _run(agent)
+    _, result = _run(agent)
 
-    assert meta["total_steps"] == 2
-    assert meta["cache_hit_available"] is False
+    assert result.steps == 2
+    assert result.usage.cache_hit_available is False
 
 
 # ======================================================== 连续两次 run ====
@@ -237,19 +237,17 @@ def test_two_consecutive_runs_keep_independent_totals():
     )
 
     _, first = _run(agent)
-    first = dict(first)
     _, second = _run(agent)
-    second = dict(second)
 
-    assert first["input_tokens"] == 100
-    assert first["output_tokens"] == 20
-    assert first["total_tokens"] == 120
-    assert first["cached_tokens"] == 40
-    assert second["input_tokens"] == 7
-    assert second["output_tokens"] == 3
-    assert second["total_tokens"] == 10
-    assert second["cached_tokens"] == 0
-    assert first["cached_tokens"] != second["cached_tokens"]
+    assert first.usage.input_tokens == 100
+    assert first.usage.output_tokens == 20
+    assert first.usage.total_tokens == 120
+    assert first.usage.cached_tokens == 40
+    assert second.usage.input_tokens == 7
+    assert second.usage.output_tokens == 3
+    assert second.usage.total_tokens == 10
+    assert second.usage.cached_tokens == 0
+    assert first.usage.cached_tokens != second.usage.cached_tokens
 
 
 def test_second_run_context_usage_is_independent_of_first():
@@ -270,4 +268,4 @@ def test_second_run_context_usage_is_independent_of_first():
     _, _ = _run(agent)
     _, second = _run(agent)
 
-    assert sum(second["context_usage"]["categories"].values()) == 50
+    assert sum(second.context_usage["categories"].values()) == 50

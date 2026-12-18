@@ -104,8 +104,8 @@ def test_categories_accumulate_across_rounds_and_sum_to_input():
     )
     agent = _agent(llm)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert set(usage["categories"]) == CATEGORY_KEYS
     assert sum(usage["categories"].values()) == 150
@@ -116,19 +116,19 @@ def test_categories_accumulate_across_rounds_and_sum_to_input():
     assert usage["categories"]["conclude_instruction"] == 0
     assert usage["summary_calls"] == 0
 
-    assert agent._session_metadata["input_tokens"] == 150
-    assert agent._session_metadata["total_steps"] == 2
+    assert result.usage.input_tokens == 150
+    assert result.steps == 2
     assert llm.calls == 2
 
 
 def test_missing_usage_leaves_all_categories_zero():
     agent = _agent(_FakeLLM([[_done({})]]), with_tool=False)
 
-    agent.run("fix it")
-    usage = agent._session_metadata["context_usage"]
+    result = agent.run("fix it")
+    usage = result.context_usage
 
     assert set(usage["categories"]) == CATEGORY_KEYS
     assert sum(usage["categories"].values()) == 0
     assert usage["tools"] == {}
     assert usage["summary_calls"] == 0
-    assert agent._session_metadata["input_tokens"] == 0
+    assert result.usage.input_tokens == 0

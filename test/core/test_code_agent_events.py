@@ -283,4 +283,4 @@ def test_llm_failure_emits_error_then_finishes_with_error_status():
     assert len(errors) == 1
     assert "模型挂了" in errors[0].data["text"]
     assert events[-1].type == StreamEventType.AGENT_FINISH
-    assert events[-1].data["status"] == "error"
+    assert events[-1].data["result"].status == "error"
