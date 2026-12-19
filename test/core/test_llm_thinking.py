@@ -45,8 +45,9 @@ def test_stream_with_tools_collects_reasoning_for_plain_model_name():
     assert [c.text for c in thinking] == ["先", "想"]
     done = chunks[-1]
     assert done.type == LLMStreamChunkType.DONE
-    assert done.reasoning_content == "先想"
-    assert done.text == "答案"
+    assert done.result is not None
+    assert done.result.reasoning_content == "先想"
+    assert done.result.content == "答案"
 
 
 def test_stream_without_reasoning_yields_no_thinking():
@@ -55,7 +56,8 @@ def test_stream_without_reasoning_yields_no_thinking():
     chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
 
     assert not [c for c in chunks if c.type == LLMStreamChunkType.THINKING]
-    assert chunks[-1].reasoning_content is None
+    assert chunks[-1].result is not None
+    assert chunks[-1].result.reasoning_content is None
 
 
 def test_non_stream_invoke_returns_reasoning_for_plain_model_name():

@@ -206,12 +206,18 @@ class OpenAIAdapter(BaseLLMAdapter):
             if response.usage:
                 usage = _parse_usage(response.usage)
 
+            reasoning_content = getattr(message, "reasoning_content", None)
+            if reasoning_content is None:
+                reasoning_content = getattr(response.choices[0], "reasoning_content", None)
+
             return LLMToolResponse(
                 content=message.content,
                 tool_calls=tool_calls,
                 model=response.model,
                 usage=usage,
                 latency_ms=latency_ms,
+                reasoning_content=reasoning_content,
+                finish_reason=getattr(response.choices[0], "finish_reason", None),
             )
         except LLMException:
             raise  # 已经是统一异常，直接透传
@@ -226,12 +232,15 @@ class OpenAIAdapter(BaseLLMAdapter):
         以 LLMStreamChunk 切片流式返回：
         - THINKING: 思考过程增量
         - CONTENT:  正文增量
-        - TOOL_CALL: 工具调用增量
-        - DONE:     一轮结束（携带完整 tool_calls / usage / 累计 reasoning）
+        - DONE:     一轮结束，result 为完整模型调用结果（LLMToolResponse）
+
+        非 DONE 切片只承载增量正文与思考；tool_calls / usage / 累计 reasoning /
+        finish_reason / latency_ms 全部在 DONE 的 result 里。
         """
         if not self._client:
             self._client = self.create_client()
 
+        start_time = time.time()
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
@@ -247,6 +256,7 @@ class OpenAIAdapter(BaseLLMAdapter):
             tool_index: dict[int, dict[str, str]] = {}  # index -> {id, name, arguments}
             usage: dict[str, int] = {}
             finish_reason: str | None = None
+            response_model = self.model
 
             for chunk in response:
                 choices = getattr(chunk, "choices", None)
@@ -266,7 +276,7 @@ class OpenAIAdapter(BaseLLMAdapter):
                         if content:
                             content_parts.append(content)
                             yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text=content)
-                        # 工具调用（OpenAI 流式按 index 分段拼接）
+                        # 工具调用（OpenAI 流式按 index 分段拼接，只在 DONE 汇总）
                         tool_calls = getattr(delta, "tool_calls", None)
                         if tool_calls:
                             for tc in tool_calls:
@@ -280,30 +290,31 @@ class OpenAIAdapter(BaseLLMAdapter):
                                         slot["name"] = tc.function.name
                                     if tc.function.arguments:
                                         slot["arguments"] += tc.function.arguments
-                            yield LLMStreamChunk(
-                                type=LLMStreamChunkType.TOOL_CALL,
-                                tool_calls=[
-                                    ToolCall(id=s["id"], name=s["name"], arguments=s["arguments"])
-                                    for s in tool_index.values()
-                                ],
-                            )
                 # usage 一般在最后 chunk 携带
                 if hasattr(chunk, "usage") and chunk.usage:
                     usage = _parse_usage(chunk.usage)
+                if getattr(chunk, "model", None):
+                    response_model = chunk.model
 
             final_tool_calls = [
                 ToolCall(id=s["id"], name=s["name"], arguments=s["arguments"])
                 for _, s in sorted(tool_index.items())
             ]
+            latency_ms = int((time.time() - start_time) * 1000)
+            content = "".join(content_parts)
             reasoning_content = "".join(reasoning_parts) if reasoning_parts else None
 
             yield LLMStreamChunk(
                 type=LLMStreamChunkType.DONE,
-                text="".join(content_parts),
-                tool_calls=final_tool_calls,
-                usage=usage,
-                reasoning_content=reasoning_content,
-                finish_reason=finish_reason,
+                result=LLMToolResponse(
+                    content=content,
+                    tool_calls=final_tool_calls,
+                    model=response_model,
+                    usage=usage,
+                    latency_ms=latency_ms,
+                    reasoning_content=reasoning_content,
+                    finish_reason=finish_reason,
+                ),
             )
 
         except LLMException:

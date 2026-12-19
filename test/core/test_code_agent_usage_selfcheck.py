@@ -2,9 +2,9 @@
 
 import json
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
-from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
 
@@ -32,10 +32,10 @@ class FakeLLM:
         self.conclude_calls = 0
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        yield LLMStreamChunk(
-            type=LLMStreamChunkType.DONE,
+        yield from stream_chunks(
             tool_calls=[ToolCall(id="c1", name="Bash", arguments=json.dumps({"command": "ls"}))],
             usage=dict(self.stream_usage),
+            model=self.model,
         )
 
     def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):

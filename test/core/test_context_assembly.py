@@ -1,15 +1,10 @@
 """构造期装配：三个上下文开关分别决定组件是否参与请求。"""
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
-from agents.core.llm_response import (
-    LLMResponse,
-    LLMStreamChunk,
-    LLMStreamChunkType,
-    ToolCall,
-)
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.core.message import Message
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -39,22 +34,22 @@ class _RecordingLLM:
         self.tool_calls = tool_calls
         self._round = 0
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        self.requests.append(list(messages))
+    def _round_chunks(self):
         if self._round == 0 and self.tool_calls:
             self._round += 1
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
+            return stream_chunks(
                 tool_calls=self.tool_calls,
                 usage={"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
             )
-        else:
-            self._round += 1
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="done")
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                usage={"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
-            )
+        self._round += 1
+        return stream_chunks(
+            text="done",
+            usage={"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
+        )
+
+    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        self.requests.append(list(messages))
+        yield from self._round_chunks()
 
     def invoke(self, *args, **kwargs):
         raise AssertionError("summary not expected")

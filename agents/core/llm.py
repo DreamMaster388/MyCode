@@ -136,10 +136,9 @@ class HelloAgentsLLM:
         流式调用 LLM 并支持工具调用（Function Calling）
 
         以 LLMStreamChunk 切片流式返回：
-        - THINKING: 思考过程增量
-        - CONTENT:  正文增量
-        - TOOL_CALL: 工具调用增量
-        - DONE:     一轮结束（完整 tool_calls / usage / 累计 reasoning）
+        - THINKING: 思考过程增量（text）
+        - CONTENT:  正文增量（text）
+        - DONE:     一轮结束，result 为完整模型调用结果（LLMToolResponse）
 
         Args:
             messages: 消息列表

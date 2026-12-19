@@ -2,9 +2,9 @@
 
 from typing import Any
 
-from helpers import make_agent, make_config, make_context_builder
+from helpers import StreamLLM, make_agent, make_config, make_context_builder, stream_chunks
 
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.core.message import Message
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
@@ -23,41 +23,22 @@ class _EchoTool(Tool):
         return []
 
 
-class _PlainLLM:
-    model = "fake-model"
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-
 def test_history_keeps_the_rendered_text_of_tool_result():
     tool = _EchoTool()
 
-    class _OneCallLLM(_PlainLLM):
-        def __init__(self):
-            self._round = 0
+    def _one_call_llm() -> StreamLLM:
+        return StreamLLM(
+            [
+                stream_chunks(tool_calls=[ToolCall(id="c1", name="Echo", arguments="{}")]),
+                stream_chunks(text="完成"),
+            ]
+        )
 
-        def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-            if self._round == 0:
-                self._round += 1
-                yield LLMStreamChunk(
-                    type=LLMStreamChunkType.DONE,
-                    tool_calls=[ToolCall(id="c1", name="Echo", arguments="{}")],
-                )
-            else:
-                yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-                yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
-
+    llm = _one_call_llm()
     registry = ToolRegistry()
     registry.register_tool(tool)
     agent = make_agent(
-        _OneCallLLM(),
+        llm,
         name="call-result-check",
         context_builder=make_context_builder(config=make_config()),
         tool_runtime=ToolRuntime(registry),

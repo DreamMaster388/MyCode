@@ -1,26 +1,15 @@
 """CodeAgent 为独立具体类、不再接受配置与历史参数（Seam A）。"""
 
 import pytest
-from helpers import make_agent, make_context_builder, make_history
+from helpers import StreamLLM, make_agent, make_context_builder, make_history, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
 
 
-class _OneRoundLLM:
-    model = "fake-model"
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="done")
-        yield LLMStreamChunk(type=LLMStreamChunkType.DONE, usage={"total_tokens": 1})
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
+def _one_round_llm() -> StreamLLM:
+    return StreamLLM([stream_chunks(text="done", usage={"total_tokens": 1})])
 
 
 def test_agent_base_module_is_gone():
@@ -33,7 +22,7 @@ def test_code_agent_declares_no_base_class():
 
 
 def test_constructor_no_longer_accepts_config_or_history():
-    llm = _OneRoundLLM()
+    llm = _one_round_llm()
     with pytest.raises(TypeError):
         CodeAgent(
             name="x",
@@ -56,13 +45,13 @@ def test_constructor_requires_context_builder():
     with pytest.raises(TypeError):
         CodeAgent(
             name="x",
-            llm=_OneRoundLLM(),
+            llm=_one_round_llm(),
             tool_runtime=ToolRuntime(ToolRegistry()),
         )
 
 
 def test_forwarding_and_string_methods_are_gone():
-    agent = make_agent(_OneRoundLLM())
+    agent = make_agent(_one_round_llm())
 
     assert not hasattr(agent, "add_message")
     assert not hasattr(agent, "finalize_trace")
@@ -71,7 +60,7 @@ def test_forwarding_and_string_methods_are_gone():
 
 
 def test_run_works_after_contract():
-    agent = make_agent(_OneRoundLLM())
+    agent = make_agent(_one_round_llm())
 
     result = agent.run("hi")
 

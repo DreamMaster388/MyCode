@@ -26,6 +26,7 @@ class LLMToolResponse:
     usage: dict[str, int] = field(default_factory=dict)
     latency_ms: int = 0
     reasoning_content: str | None = None  # 新增：思考/推理过程
+    finish_reason: str | None = None
 
 
 @dataclass
@@ -90,8 +91,7 @@ class LLMStreamChunkType(str, Enum):
 
     CONTENT = "content"  # 正文增量
     THINKING = "thinking"  # 思考/推理过程增量
-    TOOL_CALL = "tool_call"  # 工具调用增量
-    DONE = "done"  # 一轮结束：tool_calls 汇总 + usage + 累计 reasoning
+    DONE = "done"  # 一轮结束：完整模型调用结果
 
 
 @dataclass
@@ -99,25 +99,32 @@ class LLMStreamChunk:
     """流式调用返回的单个切片
 
     一次模型调用会吐出一串这类对象：
-    - THINKING: 思考过程增量（仅 thinking model 有）
-    - CONTENT:  正文增量
-    - TOOL_CALL: 工具调用增量（可选，逐段渲染）
-    - DONE:      一轮结束，包含 tool_calls 汇总 + usage + reasoning_content
+    - THINKING: 思考过程增量（仅 thinking model 有，text 为增量）
+    - CONTENT:  正文增量（text 为增量）
+    - DONE:     一轮结束，result 为完整模型调用结果（LLMToolResponse）
+
+    非 DONE 切片只承载增量正文与思考，result 为 None；
+    DONE 切片的 text 为空，结构化字段（tool_calls / usage /
+    reasoning_content / finish_reason / latency_ms）全部在 result 里。
     """
 
     type: LLMStreamChunkType
     text: str = ""
-    tool_calls: list[ToolCall] | None = None
-    usage: dict[str, int] = field(default_factory=dict)
-    reasoning_content: str | None = None
-    finish_reason: str | None = None
+    result: LLMToolResponse | None = None
 
     def to_dict(self) -> dict:
         return {
             "type": self.type.value,
             "text": self.text,
-            "tool_calls": [tc.to_dict() for tc in self.tool_calls] if self.tool_calls else None,
-            "usage": self.usage,
-            "reasoning_content": self.reasoning_content,
-            "finish_reason": self.finish_reason,
+            "result": None
+            if self.result is None
+            else {
+                "content": self.result.content,
+                "tool_calls": [tc.to_dict() for tc in self.result.tool_calls],
+                "model": self.result.model,
+                "usage": self.result.usage,
+                "latency_ms": self.result.latency_ms,
+                "reasoning_content": self.result.reasoning_content,
+                "finish_reason": self.result.finish_reason,
+            },
         }

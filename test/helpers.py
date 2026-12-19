@@ -13,6 +13,12 @@ from agents.context.builder import ContextBuilder
 from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config
+from agents.core.llm_response import (
+    LLMStreamChunk,
+    LLMStreamChunkType,
+    LLMToolResponse,
+    ToolCall,
+)
 from agents.tools.runtime import ToolRuntime
 
 
@@ -77,9 +83,85 @@ def make_agent(
     )
 
 
+def stream_chunks(
+    *,
+    text: str = "",
+    reasoning: str = "",
+    tool_calls: list[ToolCall] | None = None,
+    usage: dict[str, int] | None = None,
+    model: str = "fake-model",
+    latency_ms: int = 0,
+    finish_reason: str | None = None,
+) -> list[LLMStreamChunk]:
+    """按真实流式契约构造一次模型调用的切片序列。
+
+    增量只承载正文与思考（THINKING/CONTENT 的 text），
+    结构化字段全部在 DONE 的 result（LLMToolResponse）里。
+    """
+    chunks: list[LLMStreamChunk] = []
+    if reasoning:
+        chunks.append(LLMStreamChunk(type=LLMStreamChunkType.THINKING, text=reasoning))
+    if text:
+        chunks.append(LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text=text))
+    chunks.append(
+        LLMStreamChunk(
+            type=LLMStreamChunkType.DONE,
+            result=LLMToolResponse(
+                content=text,
+                tool_calls=list(tool_calls or []),
+                model=model,
+                usage=dict(usage or {}),
+                latency_ms=latency_ms,
+                reasoning_content=reasoning or None,
+                finish_reason=finish_reason,
+            ),
+        )
+    )
+    return chunks
+
+
+class StreamLLM:
+    """按真实模型客户端契约返回切片的假 LLM。
+
+    `rounds` 每项是一轮模型调用的返回值：
+    - `list`：`stream_chunks(...)` 构造的一轮切片序列
+    - `dict`：直接交给 `stream_chunks(**round_)` 构造
+    """
+
+    model = "fake-model"
+
+    def __init__(self, rounds: list[Any], *, model: str = "fake-model"):
+        self.model = model
+        self.rounds = [
+            stream_chunks(**{"model": model, **round_}) if isinstance(round_, dict) else round_
+            for round_ in rounds
+        ]
+        self.invoke_calls = 0
+        self.conclude_calls = 0
+        self.calls = 0
+        self.requests: list[list[dict[str, Any]]] = []
+
+    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        if not self.rounds:
+            raise AssertionError("假 LLM 没有下一个待返回的轮次")
+        self.calls += 1
+        self.requests.append(list(messages))
+        yield from self.rounds.pop(0)
+
+    def invoke(self, *args, **kwargs):
+        self.invoke_calls += 1
+        raise AssertionError("本用例不应触发收尾")
+
+    def invoke_with_tools(self, *args, **kwargs):
+        self.conclude_calls += 1
+        raise AssertionError("本用例不应触发收尾")
+
+
 __all__ = [
+    "StreamLLM",
     "make_agent",
     "make_config",
     "make_context_builder",
     "make_history",
+    "stream_chunks",
 ]

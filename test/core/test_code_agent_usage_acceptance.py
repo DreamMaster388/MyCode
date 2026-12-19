@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
-from helpers import make_agent
+from helpers import StreamLLM, make_agent, stream_chunks
 
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
 
@@ -29,39 +29,16 @@ def _usage(input_tokens, output_tokens, cached_tokens, available=True):
 
 
 def _done(usage, tool_calls=None):
-    return LLMStreamChunk(
-        type=LLMStreamChunkType.DONE,
-        text="",
-        tool_calls=tool_calls,
-        usage=usage,
-    )
+    return stream_chunks(usage=usage, tool_calls=tool_calls)
 
 
 def _tool_call_round(usage):
-    return [_done(usage, tool_calls=[ToolCall(id="call-1", name="Bash", arguments="{}")])]
-
-
-class _FakeLLM:
-    model = "fake-model"
-
-    def __init__(self, rounds):
-        self.rounds = list(rounds)
-        self.calls = 0
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        self.calls += 1
-        yield from self.rounds.pop(0)
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("本用例不应触发 _conclude")
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("本用例不应触发 _conclude")
+    return _done(usage, tool_calls=[ToolCall(id="call-1", name="Bash", arguments="{}")])
 
 
 def _agent(rounds, max_steps=6):
     return make_agent(
-        _FakeLLM(rounds),
+        StreamLLM(rounds),
         name="acceptance",
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=max_steps,
@@ -81,7 +58,7 @@ def test_r1_stream_run_accumulates_input_output_cached_tokens():
     agent = _agent(
         [
             _tool_call_round(_usage(100, 20, 40)),
-            [_done(_usage(50, 10, 0))],
+            _done(_usage(50, 10, 0)),
         ]
     )
 
@@ -95,7 +72,7 @@ def test_r1_stream_run_accumulates_input_output_cached_tokens():
 
 
 def test_r1_no_usage_rounds_keep_metrics_zero():
-    agent = _agent([[_done({})]])
+    agent = _agent([_done({})])
 
     _, result = _run(agent)
 
@@ -110,10 +87,10 @@ def test_r1_no_usage_rounds_keep_metrics_zero():
 
 
 def test_r5_total_steps_counts_each_llm_round():
-    llm = _FakeLLM(
+    llm = StreamLLM(
         [
             _tool_call_round(_usage(100, 20, 40)),
-            [_done(_usage(50, 10, 0))],
+            _done(_usage(50, 10, 0)),
         ]
     )
     agent = make_agent(
@@ -137,7 +114,7 @@ def test_r8_total_tokens_equals_input_plus_output():
     agent = _agent(
         [
             _tool_call_round(_usage(100, 20, 40)),
-            [_done(_usage(50, 10, 0))],
+            _done(_usage(50, 10, 0)),
         ]
     )
 
@@ -158,7 +135,7 @@ def test_r3_missing_cache_fields_record_zero_and_unavailable():
         "input_tokens": 100,
         "output_tokens": 20,
     }
-    agent = _agent([[_done(usage_without_cache)]])
+    agent = _agent([_done(usage_without_cache)])
 
     _, result = _run(agent)
 
@@ -170,7 +147,7 @@ def test_r3_one_round_reports_cache_unavailable():
     agent = _agent(
         [
             _tool_call_round(_usage(100, 20, 40, available=False)),
-            [_done(_usage(50, 10, 0))],
+            _done(_usage(50, 10, 0)),
         ]
     )
 
@@ -184,7 +161,7 @@ def test_r3_one_round_reports_cache_unavailable():
 
 
 def test_stream_usage_missing_degrades_to_zero_and_unavailable():
-    agent = _agent([[_done({})]])
+    agent = _agent([_done({})])
 
     _, result = _run(agent)
 
@@ -200,7 +177,7 @@ def test_any_round_without_usage_marks_cache_unavailable():
     agent = _agent(
         [
             _tool_call_round(_usage(100, 20, 40)),
-            [_done({})],
+            _done({}),
         ]
     )
 
@@ -215,10 +192,10 @@ def test_any_round_without_usage_marks_cache_unavailable():
 
 
 def test_two_consecutive_runs_keep_independent_totals():
-    llm = _FakeLLM(
+    llm = StreamLLM(
         [
-            [_done(_usage(100, 20, 40))],
-            [_done(_usage(7, 3, 0))],
+            _done(_usage(100, 20, 40)),
+            _done(_usage(7, 3, 0)),
         ]
     )
     agent = make_agent(
@@ -243,10 +220,10 @@ def test_two_consecutive_runs_keep_independent_totals():
 
 
 def test_second_run_context_usage_is_independent_of_first():
-    llm = _FakeLLM(
+    llm = StreamLLM(
         [
-            [_done(_usage(100, 20, 40))],
-            [_done(_usage(50, 10, 0))],
+            _done(_usage(100, 20, 40)),
+            _done(_usage(50, 10, 0)),
         ]
     )
     agent = make_agent(

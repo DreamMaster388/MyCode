@@ -4,11 +4,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from helpers import stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config, ConfigError
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.core.streaming import StreamEvent, StreamEventType
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.response import ToolResponse, ToolStatus
@@ -337,13 +338,11 @@ class _OneToolLLM:
         index = self._calls
         self._calls += 1
         if index % 2 == 0:
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)],
+            yield from stream_chunks(
+                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)]
             )
         else:
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
+            yield from stream_chunks(text="完成")
 
 
 @pytest.mark.parametrize(

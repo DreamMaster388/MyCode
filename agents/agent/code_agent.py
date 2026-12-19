@@ -119,10 +119,10 @@ class CodeAgent:
         while step < self.max_steps:
             step += 1
 
-            content_parts: list[str] = []
-            reasoning_parts: list[str] = []
             final_calls: list[ToolCall] = []
             round_usage: dict[str, Any] = {}
+            content = ""
+            reasoning_content: str | None = None
 
             # 1) 调用 LLM（Function Calling）：上下文每次由 builder 构建
             try:
@@ -134,7 +134,6 @@ class CodeAgent:
                     messages=request_messages, tools=schemas, tool_choice="auto", **kwargs
                 ):
                     if chunk.type == LLMStreamChunkType.THINKING:
-                        reasoning_parts.append(chunk.text)
                         yield StreamEvent.create(
                             StreamEventType.THINKING,
                             self.name,
@@ -142,7 +141,6 @@ class CodeAgent:
                             step=step,
                         )
                     elif chunk.type == LLMStreamChunkType.CONTENT:
-                        content_parts.append(chunk.text)
                         yield StreamEvent.create(
                             StreamEventType.LLM_CHUNK,
                             self.name,
@@ -150,8 +148,12 @@ class CodeAgent:
                             step=step,
                         )
                     elif chunk.type == LLMStreamChunkType.DONE:
-                        final_calls = chunk.tool_calls or []
-                        round_usage = chunk.usage or {}
+                        result = chunk.result
+                        if result is not None:
+                            content = result.content or ""
+                            reasoning_content = result.reasoning_content
+                            final_calls = result.tool_calls or []
+                            round_usage = result.usage or {}
             except Exception as e:
                 tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
@@ -164,8 +166,6 @@ class CodeAgent:
                 )
                 break
 
-            content = "".join(content_parts)
-            reasoning_content = "".join(reasoning_parts)
             run_usage.record(round_usage)
 
             # 计量：模型成功返回后，用其精确输入 token 校准历史计量基线。

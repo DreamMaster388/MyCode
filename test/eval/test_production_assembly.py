@@ -107,10 +107,9 @@ def test_baseline_assembly_writes_session_start_before_agent(monkeypatch, tmp_pa
         model = "fake"
 
         def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-            from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType
+            from helpers import stream_chunks
 
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="ok")
-            yield LLMStreamChunk(type=LLMStreamChunkType.DONE, usage={"total_tokens": 1})
+            yield from stream_chunks(text="ok", usage={"total_tokens": 1})
 
         def invoke(self, *a, **k):
             raise AssertionError("not used")

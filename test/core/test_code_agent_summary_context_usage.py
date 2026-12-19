@@ -5,17 +5,12 @@
 
 from __future__ import annotations
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
-from agents.core.llm_response import (
-    LLMResponse,
-    LLMStreamChunk,
-    LLMStreamChunkType,
-    ToolCall,
-)
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.core.message import Message
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -35,13 +30,8 @@ def _usage(prompt_tokens: int) -> dict:
     }
 
 
-def _done(usage: dict, tool_calls=None) -> LLMStreamChunk:
-    return LLMStreamChunk(
-        type=LLMStreamChunkType.DONE,
-        text="",
-        tool_calls=tool_calls,
-        usage=usage,
-    )
+def _done(usage: dict, tool_calls=None) -> list:
+    return stream_chunks(usage=usage, tool_calls=tool_calls)
 
 
 class _SummaryLLM:
@@ -73,7 +63,7 @@ class _SummaryLLM:
         )
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        yield _done(self.main_usage, tool_calls=self.main_tool_calls)
+        yield from _done(self.main_usage, tool_calls=self.main_tool_calls)
 
     def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
         return LLMResponse(
