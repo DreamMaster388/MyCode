@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from agents.agent.code_agent import CodeAgent
-from agents.core.app_config import Config
+from helpers import make_agent, make_config, make_context_builder
+
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.core.message import Message
 from agents.tools.base import Tool, ToolParameter
@@ -56,16 +56,16 @@ def test_history_keeps_the_rendered_text_of_tool_result():
 
     registry = ToolRegistry()
     registry.register_tool(tool)
-    agent = CodeAgent(
+    agent = make_agent(
+        _OneCallLLM(),
         name="call-result-check",
-        llm=_OneCallLLM(),
-        config=Config(trace={"enabled": False}),
+        context_builder=make_context_builder(config=make_config()),
         tool_runtime=ToolRuntime(registry),
         max_steps=2,
     )
 
     list(agent.stream_run("go"))
 
-    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    tool_messages = [m for m in agent.context_builder.history.get_history() if m.role == "tool"]
     assert tool_messages and tool_messages[-1].content == "工具结果"
     assert isinstance(tool_messages[-1], Message)

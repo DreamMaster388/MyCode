@@ -1,5 +1,7 @@
 """构造期装配：三个上下文开关分别决定组件是否参与请求。"""
 
+from helpers import make_agent
+
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
 from agents.core.llm_response import (
@@ -86,9 +88,9 @@ def _agent(llm, config: Config, tool: Tool | None = None) -> CodeAgent:
     registry = ToolRegistry()
     if tool is not None:
         registry.register_tool(tool)
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="assembly-check",
-        llm=llm,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=config,
@@ -153,7 +155,7 @@ def test_only_recall_keeps_tool_output_unpruned():
 def test_summary_off_sends_existing_summary_as_user():
     llm = _RecordingLLM()
     agent = _agent(llm, _config())
-    agent.history_manager.append(Message("OLD SUMMARY", "summary", replace=[0]))
+    agent.context_builder.history.append(Message("OLD SUMMARY", "summary", replace=[0]))
 
     list(agent.stream_run("run"))
 
@@ -178,9 +180,9 @@ def test_only_summary_generates_summary_and_hides_recall():
         ("u2 " + "x" * 300, "user"),
         ("a3 " + "x" * 300, "assistant"),
     ):
-        agent.history_manager.append(Message(content, role))
+        agent.context_builder.history.append(Message(content, role))
 
     list(agent.stream_run("run"))
 
     assert llm.summary_calls == 1
-    assert any(message.role == "summary" for message in agent.history_manager.get_history())
+    assert any(message.role == "summary" for message in agent.context_builder.history.get_history())

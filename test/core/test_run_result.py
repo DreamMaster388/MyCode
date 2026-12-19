@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from agents.agent.code_agent import CodeAgent
+from helpers import make_agent
+
 from agents.agent.run import RunResult, RunStatus, RunUsage
-from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
     LLMStreamChunk,
@@ -85,19 +85,15 @@ class _TraceRecorder:
         self.events.append((event, payload, step))
 
 
-def _config():
-    return Config(trace={"enabled": False})
-
-
-def _agent(llm, max_steps=3, max_run_tokens=0):
+def _agent(llm, max_steps=3, max_run_tokens=0, trace_logger=None):
     registry = ToolRegistry()
     registry.register_tool(_NoopTool())
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="result-check",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
+        trace_logger=trace_logger,
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,
     )
@@ -187,9 +183,8 @@ def test_run_status_is_str_enum_with_four_values():
 
 
 def test_finish_event_carries_only_the_result_and_run_returns_same_object():
-    agent = _agent(_ScriptedLLM(rounds=[[_done(_usage())]]))
     recorder = _TraceRecorder()
-    agent.trace_logger = recorder
+    agent = _agent(_ScriptedLLM(rounds=[[_done(_usage())]]), trace_logger=recorder)
 
     events = list(agent.stream_run("go"))
     result = agent.run("go2")
@@ -202,15 +197,15 @@ def test_finish_event_carries_only_the_result_and_run_returns_same_object():
 
 
 def test_session_end_payload_shape_and_values_come_from_result():
+    recorder = _TraceRecorder()
     agent = _agent(
         _ScriptedLLM(
             rounds=[_tool_round(_usage(100, 10, 4))],
             conclude_usage=_usage(200, 20, 6),
         ),
         max_steps=1,
+        trace_logger=recorder,
     )
-    recorder = _TraceRecorder()
-    agent.trace_logger = recorder
 
     events = list(agent.stream_run("go"))
     result = _finish_event(events).data["result"]

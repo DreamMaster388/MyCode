@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from agents.agent.code_agent import CodeAgent
-from agents.core.app_config import Config
+from helpers import make_agent
+
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
@@ -59,17 +59,10 @@ class _FakeLLM:
         raise AssertionError("本用例不应触发 _conclude")
 
 
-def _config():
-    return Config(
-        trace={"enabled": False},
-    )
-
-
 def _agent(rounds, max_steps=6):
-    return CodeAgent(
+    return make_agent(
+        _FakeLLM(rounds),
         name="acceptance",
-        llm=_FakeLLM(rounds),
-        config=_config(),
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=max_steps,
     )
@@ -123,10 +116,9 @@ def test_r5_total_steps_counts_each_llm_round():
             [_done(_usage(50, 10, 0))],
         ]
     )
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="acceptance",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )
@@ -229,10 +221,9 @@ def test_two_consecutive_runs_keep_independent_totals():
             [_done(_usage(7, 3, 0))],
         ]
     )
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="acceptance",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )
@@ -258,10 +249,9 @@ def test_second_run_context_usage_is_independent_of_first():
             [_done(_usage(50, 10, 0))],
         ]
     )
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="acceptance",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )

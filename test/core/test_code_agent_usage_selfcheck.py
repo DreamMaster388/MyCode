@@ -2,8 +2,8 @@
 
 import json
 
-from agents.agent.code_agent import CodeAgent
-from agents.core.app_config import Config
+from helpers import make_agent
+
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
@@ -48,12 +48,11 @@ class FakeLLM:
 
 
 def _agent(max_steps=1):
-    return CodeAgent(
+    return make_agent(
+        FakeLLM(),
         name="UsageCheck",
-        llm=FakeLLM(),
         tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=max_steps,
-        config=Config(trace={"enabled": False}),
     )
 
 

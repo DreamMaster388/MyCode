@@ -11,6 +11,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
@@ -64,13 +65,15 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> CodeAgent:
     history = HistoryManager()
     if config.context.recall.enabled:
         registry.register_tool(RecallTool(history))
+    llm = build_llm(config)
+    context_builder = build_context_builder(config, history, llm)
     return CodeAgent(
         name="WorkerAgent",
-        llm=build_llm(config),
+        llm=llm,
         tool_runtime=ToolRuntime(registry),
-        history_manager=history,
         system_prompt=config.agent.prompt,
-        config=config,
+        context_builder=context_builder,
+        trace_logger=None,
         max_steps=config.agent.max_steps,
         max_run_tokens=config.agent.max_run_tokens,
     )
