@@ -2,9 +2,9 @@
 
 from typing import Any
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
@@ -57,13 +57,11 @@ class _ToolCallLLM:
         index = self._calls
         self._calls += 1
         if index % 2 == 0:
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)],
+            yield from stream_chunks(
+                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)]
             )
         else:
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
+            yield from stream_chunks(text="完成")
 
 
 def _agent(llm, tools=()):

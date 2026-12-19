@@ -442,6 +442,12 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 
 避免使用：脱敏（指代本归一规则时）。
 
+## 流式增量 / 完整结果
+
+流式模型调用一次返回一串 `LLMStreamChunk`：`THINKING` 与 `CONTENT` 切片是**流式增量**，只在 `text` 里携带本次增量正文或思考，`result` 为 `None`；`DONE` 切片是**完整结果**，`text` 为空，`result` 是 `LLMToolResponse`（正文、`tool_calls`、`model`、`usage`、`latency_ms`、`reasoning_content`、`finish_reason`）。结构化字段只在完整结果里，调用方不自行拼接累计正文或推理。
+
+避免使用：累计字段（指 DONE 的扁平拷贝）、chunk 快照。
+
 ## 已废弃
 
 本轮删除、不再维护的概念或实现；GLOSSARY 保留一行说明，新文档和代码中不得再用该词指代现存能力。

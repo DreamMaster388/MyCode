@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
-from helpers import make_agent
+from helpers import StreamLLM, make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.context.usage_tracker import ContextUsageTracker
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
@@ -29,29 +29,8 @@ def _usage(prompt_tokens: int) -> dict:
     }
 
 
-def _done(usage: dict, tool_calls=None) -> LLMStreamChunk:
-    return LLMStreamChunk(
-        type=LLMStreamChunkType.DONE,
-        text="",
-        tool_calls=tool_calls,
-        usage=usage,
-    )
-
-
-class _FakeLLM:
-    model = "fake-model"
-
-    def __init__(self, rounds):
-        self.rounds = list(rounds)
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        yield from self.rounds.pop(0)
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("本用例不应触发收尾")
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("本用例不应触发收尾")
+def _done(usage: dict, tool_calls=None) -> list:
+    return stream_chunks(usage=usage, tool_calls=tool_calls)
 
 
 class _NoopTool(Tool):
@@ -78,10 +57,10 @@ def _agent(llm) -> CodeAgent:
 
 
 def test_tool_area_aggregates_args_and_result_by_name():
-    llm = _FakeLLM(
+    llm = StreamLLM(
         [
-            [_done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")])],
-            [_done(_usage(50))],
+            _done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")]),
+            _done(_usage(50)),
         ]
     )
     agent = _agent(llm)
@@ -98,18 +77,16 @@ def test_tool_area_aggregates_args_and_result_by_name():
 
 
 def test_unknown_tool_and_argument_error_still_count():
-    llm = _FakeLLM(
+    llm = StreamLLM(
         [
-            [
-                _done(
-                    _usage(100),
-                    tool_calls=[
-                        ToolCall(id="c1", name="Noop", arguments="{bad"),
-                        ToolCall(id="c2", name="Ghost", arguments="{}"),
-                    ],
-                )
-            ],
-            [_done(_usage(50))],
+            _done(
+                _usage(100),
+                tool_calls=[
+                    ToolCall(id="c1", name="Noop", arguments="{bad"),
+                    ToolCall(id="c2", name="Ghost", arguments="{}"),
+                ],
+            ),
+            _done(_usage(50)),
         ]
     )
     agent = _agent(llm)
@@ -124,20 +101,20 @@ def test_unknown_tool_and_argument_error_still_count():
 
 def test_tool_tokens_accumulate_when_context_is_resent():
     def _tokens(rounds):
-        agent = _agent(_FakeLLM(rounds))
+        agent = _agent(StreamLLM(rounds))
         return agent.run("fix it").context_usage["tools"]["Noop"]["input_tokens"]
 
     one_call = _tokens(
         [
-            [_done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")])],
-            [_done(_usage(50))],
+            _done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")]),
+            _done(_usage(50)),
         ]
     )
     two_calls = _tokens(
         [
-            [_done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")])],
-            [_done(_usage(100), tool_calls=[ToolCall(id="c2", name="Noop", arguments="{}")])],
-            [_done(_usage(50))],
+            _done(_usage(100), tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")]),
+            _done(_usage(100), tool_calls=[ToolCall(id="c2", name="Noop", arguments="{}")]),
+            _done(_usage(50)),
         ]
     )
 

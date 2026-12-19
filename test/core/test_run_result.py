@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
 from agents.agent.run import RunResult, RunStatus, RunUsage
-from agents.core.llm_response import (
-    LLMResponse,
-    LLMStreamChunk,
-    LLMStreamChunkType,
-    ToolCall,
-)
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -31,12 +26,7 @@ def _usage(prompt_tokens=100, completion_tokens=10, cached_tokens=0, available=T
 
 
 def _done(usage, tool_calls=None):
-    return LLMStreamChunk(
-        type=LLMStreamChunkType.DONE,
-        text="",
-        tool_calls=tool_calls,
-        usage=usage,
-    )
+    return stream_chunks(usage=usage, tool_calls=tool_calls)
 
 
 class _NoopTool(Tool):
@@ -100,12 +90,10 @@ def _agent(llm, max_steps=3, max_run_tokens=0, trace_logger=None):
 
 
 def _tool_round(usage=None):
-    return [
-        _done(
-            usage or _usage(),
-            tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")],
-        )
-    ]
+    return _done(
+        usage or _usage(),
+        tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")],
+    )
 
 
 def _finish_event(events):
@@ -117,7 +105,7 @@ def _finish_event(events):
 
 
 def test_success_path_reports_success_and_final_text():
-    agent = _agent(_ScriptedLLM(rounds=[[_done(_usage())]]))
+    agent = _agent(_ScriptedLLM(rounds=[_done(_usage())]))
 
     result = agent.run("go")
 
@@ -184,7 +172,7 @@ def test_run_status_is_str_enum_with_four_values():
 
 def test_finish_event_carries_only_the_result_and_run_returns_same_object():
     recorder = _TraceRecorder()
-    agent = _agent(_ScriptedLLM(rounds=[[_done(_usage())]]), trace_logger=recorder)
+    agent = _agent(_ScriptedLLM(rounds=[_done(_usage())]), trace_logger=recorder)
 
     events = list(agent.stream_run("go"))
     result = agent.run("go2")
@@ -235,7 +223,7 @@ def test_session_end_payload_shape_and_values_come_from_result():
 
 
 def test_result_carries_usage_context_usage_steps_and_duration():
-    agent = _agent(_ScriptedLLM(rounds=[_tool_round(_usage(100, 10)), [_done(_usage(50, 5))]]))
+    agent = _agent(_ScriptedLLM(rounds=[_tool_round(_usage(100, 10)), _done(_usage(50, 5))]))
 
     result = agent.run("go")
 
@@ -250,7 +238,7 @@ def test_result_carries_usage_context_usage_steps_and_duration():
 
 
 def test_run_result_is_frozen():
-    result = _agent(_ScriptedLLM(rounds=[[_done(_usage())]])).run("go")
+    result = _agent(_ScriptedLLM(rounds=[_done(_usage())])).run("go")
 
     try:
         result.steps = 99
@@ -266,8 +254,8 @@ def test_run_result_is_frozen():
 def test_two_consecutive_runs_have_independent_results():
     llm = _ScriptedLLM(
         rounds=[
-            [_done(_usage(100, 10))],
-            [_done(_usage(7, 3))],
+            _done(_usage(100, 10)),
+            _done(_usage(7, 3)),
         ]
     )
     agent = _agent(llm)

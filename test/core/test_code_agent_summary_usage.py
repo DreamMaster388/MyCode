@@ -1,14 +1,12 @@
 """摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.stream_run）。"""
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
 from agents.core.llm_response import (
     LLMResponse,
-    LLMStreamChunk,
-    LLMStreamChunkType,
     ToolCall,
 )
 from agents.core.message import Message
@@ -77,10 +75,10 @@ class _SummaryAwareLLM:
 
     def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
         self.main_calls += 1
-        yield LLMStreamChunk(
-            type=LLMStreamChunkType.DONE,
+        yield from stream_chunks(
             tool_calls=self.main_tool_calls,
             usage=dict(self.main_usage),
+            model=self.model,
         )
 
     def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):

@@ -1,8 +1,8 @@
 """CodeAgent 工具与错误事件契约（Seam B）。"""
 
-from helpers import make_agent
+from helpers import StreamLLM, make_agent, stream_chunks
 
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import ToolCall
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -24,57 +24,29 @@ class _EchoTool(Tool):
         return []
 
 
-class _ToolThenAnswerLLM:
-    model = "fake-model"
-
-    def __init__(self):
-        self._round = 0
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        if self._round == 0:
-            self._round += 1
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="先看看")
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
+def _tool_then_answer_llm() -> StreamLLM:
+    return StreamLLM(
+        [
+            stream_chunks(
+                text="先看看",
                 tool_calls=[ToolCall(id="call-1", name="Echo", arguments='{"path": "a.txt"}')],
                 usage={"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
-            )
-        else:
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
+            ),
+            stream_chunks(
+                text="完成",
                 usage={"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
-            )
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
+            ),
+        ]
+    )
 
 
-class _BadArgumentsLLM:
-    model = "fake-model"
-
-    def __init__(self):
-        self._round = 0
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        if self._round == 0:
-            self._round += 1
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                tool_calls=[ToolCall(id="call-1", name="Echo", arguments="{bad")],
-            )
-        else:
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
+def _bad_arguments_llm() -> StreamLLM:
+    return StreamLLM(
+        [
+            stream_chunks(tool_calls=[ToolCall(id="call-1", name="Echo", arguments="{bad")]),
+            stream_chunks(text="完成"),
+        ]
+    )
 
 
 class _ExplodingLLM:
@@ -103,7 +75,7 @@ def _of_type(events, event_type):
 
 def test_tool_call_emits_start_before_finish_with_full_payload():
     tool = _EchoTool()
-    agent = _agent(_ToolThenAnswerLLM(), tool)
+    agent = _agent(_tool_then_answer_llm(), tool)
 
     events = list(agent.stream_run("go"))
 
@@ -130,7 +102,7 @@ def test_tool_call_emits_start_before_finish_with_full_payload():
 
 
 def test_unparsable_arguments_still_form_a_tool_event():
-    agent = _agent(_BadArgumentsLLM(), _EchoTool())
+    agent = _agent(_bad_arguments_llm(), _EchoTool())
 
     events = list(agent.stream_run("go"))
 
@@ -181,25 +153,15 @@ class _TraceRecorder:
         pass
 
 
-class _OneCallLLM:
-    model = "fake-model"
-
-    def __init__(self, tool_name: str = "Echo"):
-        self._round = 0
-        self._tool_name = tool_name
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        if self._round == 0:
-            self._round += 1
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                tool_calls=[
-                    ToolCall(id="call-1", name=self._tool_name, arguments='{"path": "a.txt"}')
-                ],
-            )
-        else:
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
-            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
+def _one_call_llm(tool_name: str = "Echo") -> StreamLLM:
+    return StreamLLM(
+        [
+            stream_chunks(
+                tool_calls=[ToolCall(id="call-1", name=tool_name, arguments='{"path": "a.txt"}')]
+            ),
+            stream_chunks(text="完成"),
+        ]
+    )
 
 
 def _render_three_places(llm, tool=None, registry_tools=()):
@@ -227,7 +189,7 @@ def _render_three_places(llm, tool=None, registry_tools=()):
 
 
 def test_three_consumers_share_identical_text_on_success():
-    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_one_call_llm(), _EchoTool())
 
     assert (result.model_text, history_text, trace_text) == ("工具结果",) * 3
     assert result.status is ToolStatus.SUCCESS
@@ -235,7 +197,7 @@ def test_three_consumers_share_identical_text_on_success():
 
 
 def test_three_consumers_share_identical_text_on_partial():
-    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _PartialTool())
+    result, history_text, trace_text = _render_three_places(_one_call_llm(), _PartialTool())
 
     assert (result.model_text, history_text, trace_text) == ("⚠️ 部分成功: 截断了",) * 3
     assert result.status is ToolStatus.PARTIAL
@@ -243,7 +205,7 @@ def test_three_consumers_share_identical_text_on_partial():
 
 
 def test_three_consumers_share_identical_text_on_tool_error():
-    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _FailingTool())
+    result, history_text, trace_text = _render_three_places(_one_call_llm(), _FailingTool())
 
     assert (result.model_text, history_text, trace_text) == (
         "❌ 错误 [INVALID_PARAM]: 参数不对",
@@ -253,7 +215,7 @@ def test_three_consumers_share_identical_text_on_tool_error():
 
 
 def test_three_consumers_share_identical_text_on_unknown_tool():
-    result, history_text, trace_text = _render_three_places(_OneCallLLM("Missing"), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_one_call_llm("Missing"), _EchoTool())
 
     assert (result.model_text, history_text, trace_text) == ("❌ 错误：未找到工具 'Missing'",) * 3
     assert result.status is ToolStatus.ERROR
@@ -261,7 +223,7 @@ def test_three_consumers_share_identical_text_on_unknown_tool():
 
 
 def test_three_consumers_share_identical_text_on_unparsable_arguments():
-    result, history_text, trace_text = _render_three_places(_BadArgumentsLLM(), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_bad_arguments_llm(), _EchoTool())
 
     texts = (result.model_text, history_text, trace_text)
     assert len(set(texts)) == 1
@@ -273,7 +235,7 @@ def test_three_consumers_share_identical_text_on_unparsable_arguments():
 def test_missing_runtime_renders_same_text_everywhere():
     recorder = _TraceRecorder()
     agent = make_agent(
-        _OneCallLLM(),
+        _one_call_llm(),
         name="event-check",
         trace_logger=recorder,
         max_steps=2,

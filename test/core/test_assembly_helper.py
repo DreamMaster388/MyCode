@@ -1,26 +1,10 @@
 """测试侧共享装配 helper 的自身契约。"""
 
-from helpers import make_agent, make_context_builder, make_history
+from helpers import StreamLLM, make_agent, make_context_builder, make_history, stream_chunks
 
 
-class _OneShotLLM:
-    model = "fake-model"
-
-    def __init__(self):
-        self.calls = []
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType
-
-        self.calls.append(list(messages))
-        yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="done")
-        yield LLMStreamChunk(type=LLMStreamChunkType.DONE, usage={"total_tokens": 1})
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
+def _one_shot_llm() -> StreamLLM:
+    return StreamLLM([stream_chunks(text="done", usage={"total_tokens": 1})])
 
 
 def test_helper_builder_has_no_governance_modules_by_default():
@@ -47,10 +31,10 @@ def test_helper_builder_shares_injected_history():
 
 
 def test_helper_agent_runs_one_simple_turn():
-    llm = _OneShotLLM()
+    llm = _one_shot_llm()
     agent = make_agent(llm)
 
     result = agent.run("hi")
 
     assert result.final_text == "done"
-    assert len(llm.calls) == 1
+    assert llm.calls == 1

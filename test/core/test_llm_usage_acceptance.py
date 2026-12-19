@@ -154,10 +154,11 @@ def test_r2_stream_invoke_with_tools_done_chunk_carries_new_fields():
     done = chunks[-1]
 
     assert done.type == LLMStreamChunkType.DONE
-    assert done.usage["input_tokens"] == 100
-    assert done.usage["output_tokens"] == 50
-    assert done.usage["cache_hit_tokens"] == 40
-    assert done.usage["cache_hit_available"] is True
+    assert done.result is not None
+    assert done.result.usage["input_tokens"] == 100
+    assert done.result.usage["output_tokens"] == 50
+    assert done.result.usage["cache_hit_tokens"] == 40
+    assert done.result.usage["cache_hit_available"] is True
 
 
 # =================================================================== R3 ====
@@ -227,7 +228,8 @@ def test_stream_invoke_with_tools_last_chunk_without_usage_yields_empty_usage():
     chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
 
     assert chunks[-1].type == LLMStreamChunkType.DONE
-    assert chunks[-1].usage == {}
+    assert chunks[-1].result is not None
+    assert chunks[-1].result.usage == {}
 
 
 def test_invoke_without_usage_reports_empty_usage():

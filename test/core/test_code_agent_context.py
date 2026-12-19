@@ -1,10 +1,10 @@
 """CodeAgent 上下文行为：工具结果全文进入下一次请求。"""
 
-from helpers import make_agent
+from helpers import make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
-from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
@@ -34,12 +34,10 @@ class _RecordingLLM:
         self.first_prompt_tokens = first_prompt_tokens
         self.second_prompt_tokens = second_prompt_tokens
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        self.requests.append(list(messages))
+    def _round_chunks(self):
         if self._round == 0:
             self._round += 1
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
+            return stream_chunks(
                 tool_calls=[ToolCall(id="call-1", name="LongOutput", arguments="{}")],
                 usage={
                     "prompt_tokens": self.first_prompt_tokens,
@@ -47,17 +45,19 @@ class _RecordingLLM:
                     "total_tokens": self.first_prompt_tokens + 1,
                 },
             )
-        else:
-            self._round += 1
-            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="done")
-            yield LLMStreamChunk(
-                type=LLMStreamChunkType.DONE,
-                usage={
-                    "prompt_tokens": self.second_prompt_tokens,
-                    "completion_tokens": 2,
-                    "total_tokens": self.second_prompt_tokens + 2,
-                },
-            )
+        self._round += 1
+        return stream_chunks(
+            text="done",
+            usage={
+                "prompt_tokens": self.second_prompt_tokens,
+                "completion_tokens": 2,
+                "total_tokens": self.second_prompt_tokens + 2,
+            },
+        )
+
+    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        self.requests.append(list(messages))
+        yield from self._round_chunks()
 
     def invoke_with_tools(self, *args, **kwargs):
         raise AssertionError("not used")

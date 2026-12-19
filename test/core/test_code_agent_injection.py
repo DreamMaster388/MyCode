@@ -1,35 +1,12 @@
 """CodeAgent 注入装配契约（Seam A）。"""
 
-from helpers import make_context_builder, make_history
+from helpers import StreamLLM, make_context_builder, make_history, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
-from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType
 from agents.core.message import Message
 from agents.core.streaming import StreamEventType
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
-
-
-class _OneRoundLLM:
-    model = "fake-model"
-
-    def __init__(self, text="done"):
-        self.text = text
-        self.requests = []
-
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        self.requests.append(list(messages))
-        yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text=self.text)
-        yield LLMStreamChunk(
-            type=LLMStreamChunkType.DONE,
-            usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
-        )
-
-    def invoke(self, *args, **kwargs):
-        raise AssertionError("not used")
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
 
 
 class _Recorder:
@@ -49,7 +26,13 @@ def _runtime() -> ToolRuntime:
 
 
 def test_injected_builder_and_runtime_are_enough_to_construct():
-    llm = _OneRoundLLM()
+    llm = StreamLLM(
+        [
+            stream_chunks(
+                text="done", usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+            )
+        ]
+    )
     builder = make_context_builder(llm=llm)
 
     agent = CodeAgent(
@@ -68,7 +51,13 @@ def test_injected_builder_and_runtime_are_enough_to_construct():
 def test_injected_builder_history_is_the_only_history_used():
     history = make_history()
     history.append(Message("旧消息", "user"))
-    llm = _OneRoundLLM()
+    llm = StreamLLM(
+        [
+            stream_chunks(
+                text="done", usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+            )
+        ]
+    )
     builder = make_context_builder(history=history, llm=llm)
 
     agent = CodeAgent(
@@ -88,7 +77,13 @@ def test_injected_builder_history_is_the_only_history_used():
 
 def test_injected_trace_recorder_gets_no_session_start_from_agent():
     recorder = _Recorder()
-    llm = _OneRoundLLM()
+    llm = StreamLLM(
+        [
+            stream_chunks(
+                text="done", usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+            )
+        ]
+    )
     agent = CodeAgent(
         name="injected",
         llm=llm,
@@ -106,7 +101,13 @@ def test_injected_trace_recorder_gets_no_session_start_from_agent():
 
 
 def test_no_trace_recorder_means_no_trace_calls():
-    llm = _OneRoundLLM()
+    llm = StreamLLM(
+        [
+            stream_chunks(
+                text="done", usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+            )
+        ]
+    )
     agent = CodeAgent(
         name="injected",
         llm=llm,
