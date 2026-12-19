@@ -12,6 +12,7 @@ from agents.core.message import Message
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 class _LongOutputTool(Tool):
@@ -88,7 +89,7 @@ def _agent(llm, config: Config, tool: Tool | None = None) -> CodeAgent:
     return CodeAgent(
         name="assembly-check",
         llm=llm,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=config,
         max_steps=3,
@@ -102,7 +103,7 @@ def _second_tool_message(llm: _RecordingLLM) -> str:
     return tool_messages[0]["content"]
 
 
-def test_all_switches_off_keeps_full_tool_output_and_hides_recall():
+def test_all_switches_off_keeps_full_tool_output():
     long_text = "x" * 200
     tool = _LongOutputTool(long_text)
     llm = _RecordingLLM(tool_calls=[ToolCall(id="c1", name="LongOutput", arguments="{}")])
@@ -112,10 +113,9 @@ def test_all_switches_off_keeps_full_tool_output_and_hides_recall():
 
     assert tool.calls == 1
     assert _second_tool_message(llm) == long_text
-    assert agent.tool_registry.get_tool("Recall") is None
 
 
-def test_only_truncation_prunes_tool_output_and_hides_recall():
+def test_only_truncation_prunes_tool_output():
     long_text = "x" * 200
     tool = _LongOutputTool(long_text)
     llm = _RecordingLLM(tool_calls=[ToolCall(id="c1", name="LongOutput", arguments="{}")])
@@ -137,10 +137,9 @@ def test_only_truncation_prunes_tool_output_and_hides_recall():
     content = _second_tool_message(llm)
     assert "已裁剪" in content
     assert len(content) < len(long_text)
-    assert agent.tool_registry.get_tool("Recall") is None
 
 
-def test_only_recall_registers_tool_without_truncation():
+def test_only_recall_keeps_tool_output_unpruned():
     long_text = "x" * 200
     tool = _LongOutputTool(long_text)
     llm = _RecordingLLM(tool_calls=[ToolCall(id="c1", name="LongOutput", arguments="{}")])
@@ -149,7 +148,6 @@ def test_only_recall_registers_tool_without_truncation():
     list(agent.stream_run("run"))
 
     assert _second_tool_message(llm) == long_text
-    assert agent.tool_registry.get_tool("Recall") is not None
 
 
 def test_summary_off_sends_existing_summary_as_user():
@@ -186,4 +184,3 @@ def test_only_summary_generates_summary_and_hides_recall():
 
     assert llm.summary_calls == 1
     assert any(message.role == "summary" for message in agent.history_manager.get_history())
-    assert agent.tool_registry.get_tool("Recall") is None

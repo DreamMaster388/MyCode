@@ -3,7 +3,7 @@
 import pytest
 
 from agents.context.builder import ContextBuilder, ContextBuildResult
-from agents.context.factory import build_context_components
+from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse
@@ -54,7 +54,7 @@ def _config(**overrides) -> Config:
 
 
 def _builder_from(config: Config, llm=None, history=None) -> ContextBuilder:
-    return build_context_components(config, history or HistoryManager(), llm).builder
+    return build_context_builder(config, history or HistoryManager(), llm)
 
 
 def _builder() -> ContextBuilder:

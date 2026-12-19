@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -9,7 +8,7 @@ from ..core.llm import HelloAgentsLLM
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
 from ..core.streaming import StreamEvent, StreamEventType
-from ..tools.result import ToolCallResult
+from ..tools.runtime import ToolRuntime
 from .run import RunResult, RunStatus, RunUsage
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
@@ -23,8 +22,8 @@ DEFAULT_CODEC_SYSTEM_PROMPT = (
 
 if TYPE_CHECKING:
     from ..context.builder import ContextBuildResult
-    from ..tools.registry import ToolRegistry
-    from ..tools.result import ToolCallResult
+    from ..context.history import HistoryManager
+    from ..tools.runtime import ToolRuntime
 
 
 class CodeAgent(Agent):
@@ -34,7 +33,8 @@ class CodeAgent(Agent):
         llm: HelloAgentsLLM,
         system_prompt: str | None = None,
         config: Config | None = None,
-        tool_registry: Optional["ToolRegistry"] = None,
+        tool_runtime: Optional["ToolRuntime"] = None,
+        history_manager: Optional["HistoryManager"] = None,
         max_steps: int = 25,
         max_run_tokens: int = 0,
     ):
@@ -42,7 +42,8 @@ class CodeAgent(Agent):
         Args:
             name: Agent 名称。
             llm: HelloAgentsLLM 实例。
-            tool_registry: 工具注册表（可选）。
+            tool_runtime: 工具运行时（可选；不传等价于没有任何工具）。
+            history_manager: 共享的历史管理器（可选，不传则自建）。
             system_prompt: 系统提示词（默认使用 DEFAULT_CODEC_SYSTEM_PROMPT)。
             config: 配置对象（可选）。
             max_steps: 最大交互步数，默认 25。
@@ -54,8 +55,9 @@ class CodeAgent(Agent):
             llm,
             system_prompt or DEFAULT_CODEC_SYSTEM_PROMPT,
             config,
-            tool_registry=tool_registry,
+            history_manager=history_manager,
         )
+        self.tool_runtime = tool_runtime or ToolRuntime(None)
         self.max_steps = max_steps
         self.max_run_tokens = max_run_tokens
         self._run_index = 0
@@ -89,7 +91,7 @@ class CodeAgent(Agent):
         run_usage = RunUsage()
         tracker = ContextUsageTracker()
 
-        schemas = self._build_tool_schemas()
+        schemas = self.tool_runtime.tool_schemas()
 
         # 同步来源记录：用户输入是本次运行的第一条消息（id 最前）
         self._record_llm_message({"role": "user", "content": input_text})
@@ -209,67 +211,40 @@ class CodeAgent(Agent):
             for tc in final_calls:
                 tool_call_id = tc.id
                 tool_name = tc.name
-                try:
-                    arg = json.loads(tc.arguments)
-                    result: ToolCallResult | None = None
-                except Exception as e:
-                    arg = {}
-                    result = ToolCallResult.for_invalid_arguments(e)
 
                 yield StreamEvent.create(
                     StreamEventType.TOOL_CALL_START,
                     self.name,
                     tool_call_id=tool_call_id,
                     tool_name=tool_name,
-                    args=arg,
+                    args=tc.arguments,
                     step=step,
                 )
                 self._log(
                     "tool_call",
-                    {"tool_name": tool_name, "tool_call_id": tool_call_id, "args": arg},
+                    {"tool_name": tool_name, "tool_call_id": tool_call_id, "args": tc.arguments},
                     step=step,
                     run=run_index,
                 )
-                # 参数解析失败时不执行工具：trace 仍先写结果再发完成事件（既有顺序）
-                if result is not None:
-                    self._log(
-                        "tool_result",
-                        {
-                            "tool_name": tool_name,
-                            "tool_call_id": tool_call_id,
-                            "result": result.model_text,
-                        },
-                        step=step,
-                        run=run_index,
-                    )
-                    yield StreamEvent.create(
-                        StreamEventType.TOOL_CALL_FINISH,
-                        self.name,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        result=result,
-                        step=step,
-                    )
-                else:
-                    result = self._execute_tool_call(tool_name, arg)
-                    yield StreamEvent.create(
-                        StreamEventType.TOOL_CALL_FINISH,
-                        self.name,
-                        tool_call_id=tool_call_id,
-                        tool_name=tool_name,
-                        result=result,
-                        step=step,
-                    )
-                    self._log(
-                        "tool_result",
-                        {
-                            "tool_name": tool_name,
-                            "tool_call_id": tool_call_id,
-                            "result": result.model_text,
-                        },
-                        step=step,
-                        run=run_index,
-                    )
+                result = self.tool_runtime.run_tool_call(tc)
+                yield StreamEvent.create(
+                    StreamEventType.TOOL_CALL_FINISH,
+                    self.name,
+                    tool_call_id=tool_call_id,
+                    tool_name=tool_name,
+                    result=result,
+                    step=step,
+                )
+                self._log(
+                    "tool_result",
+                    {
+                        "tool_name": tool_name,
+                        "tool_call_id": tool_call_id,
+                        "result": result.model_text,
+                    },
+                    step=step,
+                    run=run_index,
+                )
                 self._record_llm_message(
                     {
                         "role": "tool",

@@ -11,10 +11,13 @@ from typing import Any
 from dotenv import load_dotenv
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.history import HistoryManager
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
 from agents.core.streaming import StreamEventType
+from agents.tools.builtin.recall_tool import RecallTool
 from agents.tools.registry import ToolRegistry
+from agents.tools.runtime import ToolRuntime
 
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import DockerSandbox
@@ -58,10 +61,14 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> CodeAgent:
     registry = ToolRegistry()
     for tool in build_container_tools(sandbox, _enabled_container_tools(config)):
         registry.register_tool(tool)
+    history = HistoryManager()
+    if config.context.recall.enabled:
+        registry.register_tool(RecallTool(history))
     return CodeAgent(
         name="WorkerAgent",
         llm=build_llm(config),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
+        history_manager=history,
         system_prompt=config.agent.prompt,
         config=config,
         max_steps=config.agent.max_steps,
