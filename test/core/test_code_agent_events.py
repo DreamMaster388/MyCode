@@ -261,9 +261,7 @@ def test_three_consumers_share_identical_text_on_tool_error():
 def test_three_consumers_share_identical_text_on_unknown_tool():
     result, history_text, trace_text = _render_three_places(_OneCallLLM("Missing"), _EchoTool())
 
-    assert (result.model_text, history_text, trace_text) == (
-        "❌ 错误：未找到工具 'Missing'",
-    ) * 3
+    assert (result.model_text, history_text, trace_text) == ("❌ 错误：未找到工具 'Missing'",) * 3
     assert result.status is ToolStatus.ERROR
     assert result.failure is ToolCallFailure.UNKNOWN_TOOL
 
