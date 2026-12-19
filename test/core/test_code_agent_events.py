@@ -1,7 +1,7 @@
 """CodeAgent 工具与错误事件契约（Seam B）。"""
 
-from agents.agent.code_agent import CodeAgent
-from agents.core.app_config import Config
+from helpers import make_agent
+
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
@@ -84,22 +84,16 @@ class _ExplodingLLM:
         raise RuntimeError("模型挂了")
 
 
-def _config() -> Config:
-    return Config(
-        trace={"enabled": False},
-    )
-
-
-def _agent(llm, tool=None):
-    registry = ToolRegistry()
+def _agent(llm, tool=None, *, trace_logger=None, max_steps: int = 3, registry=None):
+    registry = registry if registry is not None else ToolRegistry()
     if tool is not None:
         registry.register_tool(tool)
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="event-check",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(registry),
-        max_steps=3,
+        trace_logger=trace_logger,
+        max_steps=max_steps,
     )
 
 
@@ -131,7 +125,7 @@ def test_tool_call_emits_start_before_finish_with_full_payload():
     assert events.index(starts[0]) < events.index(finishes[0])
     assert tool.calls == 1
 
-    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    tool_messages = [m for m in agent.context_builder.history.get_history() if m.role == "tool"]
     assert tool_messages[-1].content == "工具结果"
 
 
@@ -215,20 +209,19 @@ def _render_three_places(llm, tool=None, registry_tools=()):
         registry.register_tool(tool)
     for extra in registry_tools:
         registry.register_tool(extra)
-    agent = CodeAgent(
+    recorder = _TraceRecorder()
+    agent = make_agent(
+        llm,
         name="event-check",
-        llm=llm,
-        config=_config(),
         tool_runtime=ToolRuntime(registry),
+        trace_logger=recorder,
         max_steps=2,
     )
-    recorder = _TraceRecorder()
-    agent.trace_logger = recorder
 
     events = list(agent.stream_run("go"))
 
     finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
-    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    tool_messages = [m for m in agent.context_builder.history.get_history() if m.role == "tool"]
     trace = [payload for name, payload, _ in recorder.events if name == "tool_result"]
     return finishes[0].data["result"], tool_messages[-1].content, trace[-1]["result"]
 
@@ -278,19 +271,18 @@ def test_three_consumers_share_identical_text_on_unparsable_arguments():
 
 
 def test_missing_runtime_renders_same_text_everywhere():
-    agent = CodeAgent(
+    recorder = _TraceRecorder()
+    agent = make_agent(
+        _OneCallLLM(),
         name="event-check",
-        llm=_OneCallLLM(),
-        config=_config(),
+        trace_logger=recorder,
         max_steps=2,
     )
-    recorder = _TraceRecorder()
-    agent.trace_logger = recorder
 
     events = list(agent.stream_run("go"))
 
     finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
-    tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
+    tool_messages = [m for m in agent.context_builder.history.get_history() if m.role == "tool"]
     trace = [payload for name, payload, _ in recorder.events if name == "tool_result"]
     result = finishes[0].data["result"]
     assert result.model_text == "❌ 错误：未配置工具注册表"

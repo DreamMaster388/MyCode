@@ -1,9 +1,7 @@
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from ..context.usage_tracker import ContextUsageTracker
-from ..core.agent import Agent
-from ..core.app_config import Config
 from ..core.llm import HelloAgentsLLM
 from ..core.llm_response import LLMStreamChunkType, ToolCall
 from ..core.message import Message
@@ -21,20 +19,19 @@ DEFAULT_CODEC_SYSTEM_PROMPT = (
 
 
 if TYPE_CHECKING:
-    from ..context.builder import ContextBuildResult
-    from ..context.history import HistoryManager
+    from ..context.builder import ContextBuilder, ContextBuildResult
     from ..tools.runtime import ToolRuntime
 
 
-class CodeAgent(Agent):
+class CodeAgent:
     def __init__(
         self,
         name: str,
         llm: HelloAgentsLLM,
+        context_builder: "ContextBuilder",
+        tool_runtime: "ToolRuntime | None" = None,
+        trace_logger: Any = None,
         system_prompt: str | None = None,
-        config: Config | None = None,
-        tool_runtime: Optional["ToolRuntime"] = None,
-        history_manager: Optional["HistoryManager"] = None,
         max_steps: int = 25,
         max_run_tokens: int = 0,
     ):
@@ -42,21 +39,19 @@ class CodeAgent(Agent):
         Args:
             name: Agent 名称。
             llm: HelloAgentsLLM 实例。
+            context_builder: 调用方装配好的上下文构建器（历史从它的 history 取）。
             tool_runtime: 工具运行时（可选；不传等价于没有任何工具）。
-            history_manager: 共享的历史管理器（可选，不传则自建）。
+            trace_logger: 调用方装配好的 Trace 记录器（缺省即不开 Trace）。
             system_prompt: 系统提示词（默认使用 DEFAULT_CODEC_SYSTEM_PROMPT)。
-            config: 配置对象（可选）。
             max_steps: 最大交互步数，默认 25。
             max_run_tokens: 单次 run 的 token 预算,0 表示不限（默认 0)。
         """
 
-        super().__init__(
-            name,
-            llm,
-            system_prompt or DEFAULT_CODEC_SYSTEM_PROMPT,
-            config,
-            history_manager=history_manager,
-        )
+        self.name = name
+        self.llm = llm
+        self.system_prompt = system_prompt or DEFAULT_CODEC_SYSTEM_PROMPT
+        self.context_builder = context_builder
+        self.trace_logger = trace_logger
         self.tool_runtime = tool_runtime or ToolRuntime(None)
         self.max_steps = max_steps
         self.max_run_tokens = max_run_tokens
@@ -425,7 +420,7 @@ class CodeAgent(Agent):
         注意：system 提示词属于 Agent 静态配置，不写入历史。
         """
         recorded = Message.from_llm_dict(message)
-        self.add_message(recorded)
+        self.context_builder.history.append(recorded)
         return recorded
 
     # -------------------- 可观测性 --------------------
@@ -441,8 +436,3 @@ class CodeAgent(Agent):
             payload.setdefault("run_index", run)
 
         self.trace_logger.log_event(event, payload, step=step)
-
-    def finalize_trace(self) -> None:
-        """进程结束时调用一次，写入 HTML footer 并关闭文件流。"""
-        if self.trace_logger:
-            self.trace_logger.finalize()

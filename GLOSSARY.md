@@ -156,7 +156,9 @@
 
 ## 构造期装配
 
-按配置在构建 agent 时决定创建哪些组件：开关关闭就不实例化 pruner/summarizer、不注册工具、不接入对应流水线；运行期不再用 if 短路。装配入口是工厂函数。
+按配置在构建 agent 时决定创建哪些组件：开关关闭就不实例化 pruner/summarizer、不注册工具、不接入对应流水线；运行期不再用 if 短路。装配入口是工厂函数，组件全部由调用方装配好后注入 `CodeAgent`。
+
+`CodeAgent` 本身不做任何装配：它只接收已装配好的 `context_builder`、`tool_runtime` 与可选 `trace_logger`，历史统一从 `context_builder.history` 取，不再持有 `Config`。装配顺序（`session_start` 事件、Recall 注册等）由调用方负责；`build_context_builder` 仍是上下文组件唯一工厂，Trace 由调用方按 `config.trace` 就地构造。
 
 避免使用：功能开关（指代运行期分支时）、运行期开关。
 

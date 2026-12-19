@@ -8,9 +8,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_factory import build_llm
+from agents.observability.trace_logger import TraceLogger
 from agents.security import AccessPolicy, SecurityState
 from agents.tools.builtin import (
     BashTool,
@@ -102,13 +104,32 @@ def main(argv: list[str] | None = None) -> int:
     if config.context.recall.enabled:
         registry.register_tool(RecallTool(history))
 
+    llm = build_llm(config)
+    context_builder = build_context_builder(config, history, llm)
+
+    trace_logger = None
+    if config.trace.enabled:
+        trace_logger = TraceLogger(
+            output_dir=config.trace.dir,
+            sanitize=config.trace.sanitize,
+            html_include_raw_response=config.trace.html_include_raw_response,
+        )
+        trace_logger.log_event(
+            "session_start",
+            {
+                "agent_name": "BaselineAgent",
+                "agent_type": CodeAgent.__name__,
+                "config": config.model_dump(),
+            },
+        )
+
     agent = CodeAgent(
         name="BaselineAgent",
-        llm=build_llm(config),
+        llm=llm,
         system_prompt=config.agent.prompt,
-        config=config,
+        context_builder=context_builder,
         tool_runtime=ToolRuntime(registry),
-        history_manager=history,
+        trace_logger=trace_logger,
         max_steps=config.agent.max_steps,
         max_run_tokens=config.agent.max_run_tokens,
     )

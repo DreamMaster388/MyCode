@@ -4,7 +4,8 @@
 先建共享历史管理器，再注册工具，最后构造 Agent。
 """
 
-from agents.agent.code_agent import CodeAgent
+from helpers import make_agent
+
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_response import ToolCall
@@ -24,11 +25,11 @@ def _build(recall: bool):
     registry = ToolRegistry()
     if config.context.recall.enabled:
         registry.register_tool(RecallTool(history))
-    agent = CodeAgent(
+    agent = make_agent(
+        object(),
         name="A",
-        llm=object(),
         tool_runtime=ToolRuntime(registry),
-        history_manager=history,
+        history=history,
         config=config,
         max_steps=1,
     )
@@ -41,9 +42,9 @@ def _schema_names(registry: ToolRegistry) -> list[str]:
 
 def test_agent_does_not_register_recall_itself():
     registry = ToolRegistry()
-    CodeAgent(
+    make_agent(
+        object(),
         name="A",
-        llm=object(),
         tool_runtime=ToolRuntime(registry),
         config=Config(
             context={"recall": {"enabled": True}},
@@ -70,7 +71,7 @@ def test_caller_factory_does_not_register_recall_when_switch_off():
 
 def test_registered_recall_reads_shared_agent_history():
     agent, registry = _build(True)
-    agent.add_message(Message("原始工具输出", "tool", tool_call_id="c1"))
+    agent.context_builder.history.append(Message("原始工具输出", "tool", tool_call_id="c1"))
 
     result = ToolRuntime(registry).run_tool_call(
         ToolCall(id="c1", name="Recall", arguments='{"id":0}')

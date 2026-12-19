@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from agents.agent.code_agent import CodeAgent
-from agents.core.app_config import Config
+from helpers import make_agent
+
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
@@ -70,10 +70,9 @@ def _agent(llm, tools=()):
     registry = ToolRegistry()
     for tool in tools:
         registry.register_tool(tool)
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="worker-check",
-        llm=llm,
-        config=Config(trace={"enabled": False}),
         tool_runtime=ToolRuntime(registry),
         max_steps=2,
     )

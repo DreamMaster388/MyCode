@@ -1,5 +1,7 @@
 """摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.stream_run）。"""
 
+from helpers import make_agent
+
 from agents.agent.code_agent import CodeAgent
 from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
@@ -109,16 +111,17 @@ def _config(**overrides):
     )
 
 
-def _agent(llm, max_steps=3, max_run_tokens=0, with_tool=True, **overrides):
+def _agent(llm, max_steps=3, max_run_tokens=0, with_tool=True, trace_logger=None, **overrides):
     registry = ToolRegistry()
     if with_tool:
         registry.register_tool(_NoopTool())
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="summary-usage",
-        llm=llm,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=_config(**overrides),
+        trace_logger=trace_logger,
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,
     )
@@ -133,7 +136,7 @@ def _seed_history(agent):
         ("u4", "user"),
         ("a5", "assistant"),
     ):
-        agent.history_manager.append(Message(content, role))
+        agent.context_builder.history.append(Message(content, role))
 
 
 def _run(agent):
@@ -148,7 +151,7 @@ def _anchor(agent: CodeAgent, prompt_tokens: int, history_max_id: int) -> None:
             messages=[],
             labels=[],
             summary=None,
-            history_revision=agent.history_manager.revision,
+            history_revision=agent.context_builder.history.revision,
             history_max_id=history_max_id,
         ),
         prompt_tokens,
@@ -160,9 +163,8 @@ def test_summary_usage_is_counted_in_run_totals(capsys):
         summary_usage=_usage(7, 3, 2),
         main_usage=_usage(10, 1, 0),
     )
-    agent = _agent(llm, with_tool=False)
     recorder = _TraceRecorder()
-    agent.trace_logger = recorder
+    agent = _agent(llm, with_tool=False, trace_logger=recorder)
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
@@ -206,9 +208,8 @@ def test_summary_without_real_usage_does_not_flip_cache_marker():
         summary_error=RuntimeError("boom"),
         main_usage=_usage(10, 1, 0),
     )
-    agent = _agent(llm)
     recorder = _TraceRecorder()
-    agent.trace_logger = recorder
+    agent = _agent(llm, trace_logger=recorder)
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
@@ -255,9 +256,8 @@ def test_summary_usage_from_conclude_build_is_counted():
         main_tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")],
         conclude_usage=_usage(5, 1, 0),
     )
-    agent = _agent(llm, max_steps=1)
     recorder = _TraceRecorder()
-    agent.trace_logger = recorder
+    agent = _agent(llm, max_steps=1, trace_logger=recorder)
     _seed_history(agent)
 
     events, result = _run(agent)

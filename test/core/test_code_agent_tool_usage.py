@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+from helpers import make_agent
+
 from agents.agent.code_agent import CodeAgent
 from agents.context.usage_tracker import ContextUsageTracker
-from agents.core.app_config import Config
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -67,13 +68,9 @@ class _NoopTool(Tool):
 def _agent(llm) -> CodeAgent:
     registry = ToolRegistry()
     registry.register_tool(_NoopTool())
-    config = Config(
-        trace={"enabled": False},
-    )
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="tool-usage",
-        llm=llm,
-        config=config,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         max_steps=5,

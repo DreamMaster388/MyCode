@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from helpers import make_agent
+
 from agents.agent.code_agent import CodeAgent
 from agents.context.builder import ContextBuildResult
 from agents.core.app_config import Config
@@ -110,9 +112,9 @@ def _summary_config() -> Config:
 def _agent(llm, config: Config, max_steps: int = 3) -> CodeAgent:
     registry = ToolRegistry()
     registry.register_tool(_NoopTool())
-    return CodeAgent(
+    return make_agent(
+        llm,
         name="summary-usage",
-        llm=llm,
         config=config,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
@@ -129,7 +131,7 @@ def _seed_history(agent: CodeAgent) -> None:
         ("u4", "user"),
         ("a5", "assistant"),
     ):
-        agent.history_manager.append(Message(content, role))
+        agent.context_builder.history.append(Message(content, role))
 
 
 def test_summary_message_and_call_are_separate_categories():
@@ -141,7 +143,7 @@ def test_summary_message_and_call_are_separate_categories():
             messages=[],
             labels=[],
             summary=None,
-            history_revision=agent.history_manager.revision,
+            history_revision=agent.context_builder.history.revision,
             history_max_id=5,
         ),
         51,
@@ -167,7 +169,7 @@ def test_trigger_without_real_summary_call_counts_but_costs_zero():
             messages=[],
             labels=[],
             summary=None,
-            history_revision=agent.history_manager.revision,
+            history_revision=agent.context_builder.history.revision,
             history_max_id=5,
         ),
         51,

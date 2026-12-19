@@ -1,5 +1,7 @@
 """CodeAgent 上下文行为：工具结果全文进入下一次请求。"""
 
+from helpers import make_agent
+
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
@@ -78,12 +80,6 @@ class _ConcludeLLM(_RecordingLLM):
         )
 
 
-def _config() -> Config:
-    return Config(
-        trace={"enabled": False},
-    )
-
-
 def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     long_text = "\n".join(f"line {i}" for i in range(3000))
@@ -91,12 +87,11 @@ def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
     tool = _LongOutputTool(long_text)
     registry.register_tool(tool)
     llm = _RecordingLLM()
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="context-check",
-        llm=llm,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
-        config=_config(),
         max_steps=3,
     )
 
@@ -125,9 +120,9 @@ def test_agent_records_prompt_tokens_on_builder(monkeypatch):
         },
     )
     llm = _RecordingLLM(second_prompt_tokens=95)
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="context-check",
-        llm=llm,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=config,
@@ -154,12 +149,11 @@ def test_conclude_instruction_is_temporary_and_not_recorded():
     registry = ToolRegistry()
     registry.register_tool(_LongOutputTool("ok"))
     llm = _ConcludeLLM()
-    agent = CodeAgent(
+    agent = make_agent(
+        llm,
         name="context-check",
-        llm=llm,
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
-        config=_config(),
         max_steps=1,
     )
 
@@ -172,5 +166,5 @@ def test_conclude_instruction_is_temporary_and_not_recorded():
     }
     assert all(
         message.content != CodeAgent._CONCLUDE_INSTRUCTION
-        for message in agent.history_manager.get_history()
+        for message in agent.context_builder.history.get_history()
     )
