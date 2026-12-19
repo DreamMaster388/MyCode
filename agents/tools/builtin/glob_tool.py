@@ -58,6 +58,8 @@ class GlobTool(Tool, PathTool):
             "--files",  # 只列出文件名
             "--glob",
             pattern,  # 重要！防止 pattern 以 "-" 开头被误认为参数
+            "--sort",
+            "path",
         ]
 
         # 设置目标路径
