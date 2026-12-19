@@ -6,7 +6,8 @@ from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCal
 from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
-from agents.tools.response import ToolResponse
+from agents.tools.response import ToolResponse, ToolStatus
+from agents.tools.result import ToolCallFailure
 
 
 class _EchoTool(Tool):
@@ -118,8 +119,14 @@ def test_tool_call_emits_start_before_finish_with_full_payload():
     assert starts[0].data["tool_name"] == "Echo"
     assert starts[0].data["args"] == {"path": "a.txt"}
     assert starts[0].data["step"] == 1
-    assert finishes[0].data["result"] == "工具结果"
-    assert finishes[0].data["step"] == 1
+    finish = finishes[0].data
+    assert finish["result"].model_text == "工具结果"
+    assert finish["result"].status is ToolStatus.SUCCESS
+    assert finish["result"].failure is None
+    assert finish["tool_call_id"] == "call-1"
+    assert finish["tool_name"] == "Echo"
+    assert finish["step"] == 1
+    assert "args" not in finish
     assert events.index(starts[0]) < events.index(finishes[0])
     assert tool.calls == 1
 
@@ -136,7 +143,10 @@ def test_unparsable_arguments_still_form_a_tool_event():
     finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
     assert len(starts) == len(finishes) == 1
     assert starts[0].data["args"] == {}
-    assert "工具参数格式错误" in finishes[0].data["result"]
+    finish_result = finishes[0].data["result"]
+    assert "工具参数格式错误" in finish_result.model_text
+    assert finish_result.status is ToolStatus.ERROR
+    assert finish_result.failure is ToolCallFailure.INVALID_ARGUMENTS
 
 
 class _PartialTool(Tool):
@@ -198,7 +208,7 @@ class _OneCallLLM:
 
 
 def _render_three_places(llm, tool=None, registry_tools=()):
-    """跑一次主循环，返回（完成事件文本, 历史 tool 消息文本, Trace 工具结果文本）。"""
+    """跑一次主循环，返回（完成事件的结构化结果, 历史 tool 消息文本, Trace 工具结果文本）。"""
     registry = ToolRegistry()
     if tool is not None:
         registry.register_tool(tool)
@@ -223,34 +233,47 @@ def _render_three_places(llm, tool=None, registry_tools=()):
 
 
 def test_three_consumers_share_identical_text_on_success():
-    text = _render_three_places(_OneCallLLM(), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _EchoTool())
 
-    assert text == ("工具结果", "工具结果", "工具结果")
+    assert (result.model_text, history_text, trace_text) == ("工具结果",) * 3
+    assert result.status is ToolStatus.SUCCESS
+    assert result.failure is None
 
 
 def test_three_consumers_share_identical_text_on_partial():
-    text = _render_three_places(_OneCallLLM(), _PartialTool())
+    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _PartialTool())
 
-    assert text == ("⚠️ 部分成功: 截断了",) * 3
+    assert (result.model_text, history_text, trace_text) == ("⚠️ 部分成功: 截断了",) * 3
+    assert result.status is ToolStatus.PARTIAL
+    assert result.failure is None
 
 
 def test_three_consumers_share_identical_text_on_tool_error():
-    text = _render_three_places(_OneCallLLM(), _FailingTool())
+    result, history_text, trace_text = _render_three_places(_OneCallLLM(), _FailingTool())
 
-    assert text == ("❌ 错误 [INVALID_PARAM]: 参数不对",) * 3
+    assert (result.model_text, history_text, trace_text) == (
+        "❌ 错误 [INVALID_PARAM]: 参数不对",
+    ) * 3
+    assert result.status is ToolStatus.ERROR
+    assert result.failure is ToolCallFailure.TOOL_ERROR
 
 
 def test_three_consumers_share_identical_text_on_unknown_tool():
-    text = _render_three_places(_OneCallLLM("Missing"), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_OneCallLLM("Missing"), _EchoTool())
 
-    assert text == ("❌ 错误：未找到工具 'Missing'",) * 3
+    assert (result.model_text, history_text, trace_text) == ("❌ 错误：未找到工具 'Missing'",) * 3
+    assert result.status is ToolStatus.ERROR
+    assert result.failure is ToolCallFailure.UNKNOWN_TOOL
 
 
 def test_three_consumers_share_identical_text_on_unparsable_arguments():
-    text = _render_three_places(_BadArgumentsLLM(), _EchoTool())
+    result, history_text, trace_text = _render_three_places(_BadArgumentsLLM(), _EchoTool())
 
-    assert len(set(text)) == 1
-    assert text[0].startswith("[出错] 工具参数格式错误: ")
+    texts = (result.model_text, history_text, trace_text)
+    assert len(set(texts)) == 1
+    assert texts[0].startswith("[出错] 工具参数格式错误: ")
+    assert result.status is ToolStatus.ERROR
+    assert result.failure is ToolCallFailure.INVALID_ARGUMENTS
 
 
 def test_missing_registry_renders_same_text_everywhere():
@@ -269,7 +292,10 @@ def test_missing_registry_renders_same_text_everywhere():
     finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
     tool_messages = [m for m in agent.history_manager.get_history() if m.role == "tool"]
     trace = [payload for name, payload, _ in recorder.events if name == "tool_result"]
-    assert finishes[0].data["result"] == "❌ 错误：未配置工具注册表"
+    result = finishes[0].data["result"]
+    assert result.model_text == "❌ 错误：未配置工具注册表"
+    assert result.status is ToolStatus.ERROR
+    assert result.failure is ToolCallFailure.NO_REGISTRY
     assert tool_messages[-1].content == "❌ 错误：未配置工具注册表"
     assert trace[-1]["result"] == "❌ 错误：未配置工具注册表"
 

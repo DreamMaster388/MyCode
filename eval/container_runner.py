@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any
 
@@ -14,16 +13,14 @@ from dotenv import load_dotenv
 from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
+from agents.core.streaming import StreamEventType
 from agents.tools.registry import ToolRegistry
-from agents.tools.response import ToolStatus
-from agents.tools.result import ToolCallFailure
 
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import DockerSandbox
 from .swebench_io import eval_activation_prefix
 from .usage_summary import empty_context_usage
-
-_TEST_CMD_RE = re.compile(r"\b(pytest|unittest|tox|nose|py\.test)\b|manage\.py\s+test")
+from .worker_diagnostics import WorkerDiagnostics
 
 # 计价单价（元/百万 token，写死，不做配置化）：未命中输入 2、缓存命中 0.04、输出 8。
 PRICE_INPUT_MISS_PER_M = 2.0
@@ -42,43 +39,6 @@ def estimate_cost(input_tokens: int, output_tokens: int, cached_tokens: int) -> 
     return cost / 1_000_000
 
 
-class InstrumentedCodeAgent(CodeAgent):
-    """记录工具调用/错误/是否跑测试等诊断，供 agent 性能分析。"""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.diagnostics: dict[str, Any] = {
-            "tool_calls": {},
-            "bash_calls": 0,
-            "test_runs": 0,
-            "unknown_tools": 0,
-            "tool_errors": 0,
-            "edited_files": set(),
-        }
-
-    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]):
-        diag = self.diagnostics
-        key = (tool_name or "").strip()
-        diag["tool_calls"][key] = diag["tool_calls"].get(key, 0) + 1
-
-        if key.lower() == "bash":
-            diag["bash_calls"] += 1
-            command = (arguments or {}).get("command", "") or ""
-            if _TEST_CMD_RE.search(command):
-                diag["test_runs"] += 1
-        if key.lower() in ("edit", "write"):
-            path = (arguments or {}).get("path")
-            if path:
-                diag["edited_files"].add(path)
-
-        result = super()._execute_tool_call(tool_name, arguments)
-        if result.failure is ToolCallFailure.UNKNOWN_TOOL:
-            diag["unknown_tools"] += 1
-        if result.status is ToolStatus.ERROR:
-            diag["tool_errors"] += 1
-        return result
-
-
 def _enabled_container_tools(config: Config) -> list[str]:
     names = [name for name in CONTAINER_TOOL_NAMES if getattr(config.tools, name).enabled]
     if not names:
@@ -86,7 +46,7 @@ def _enabled_container_tools(config: Config) -> list[str]:
     return names
 
 
-def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCodeAgent:
+def build_worker_agent(config: Config, sandbox: DockerSandbox) -> CodeAgent:
     """按一份固定配置构造单实例 worker 的 agent；不读本地 trace。
 
     `.env` 在这里才加载（而非 import 时）：只在真正构造 LLM 前读取环境变量，
@@ -98,7 +58,7 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> InstrumentedCo
     registry = ToolRegistry()
     for tool in build_container_tools(sandbox, _enabled_container_tools(config)):
         registry.register_tool(tool)
-    return InstrumentedCodeAgent(
+    return CodeAgent(
         name="WorkerAgent",
         llm=build_llm(config),
         tool_registry=registry,
@@ -208,7 +168,15 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
 
         t0 = time.time()
         agent = build_worker_agent(config, sandbox)
-        result = agent.run(problem)
+        diagnostics = WorkerDiagnostics()
+        result = None
+        for event in agent.stream_run(problem):
+            diagnostics.record(event)
+            if event.type is StreamEventType.AGENT_FINISH:
+                result = event.data["result"]
+        if result is None:
+            base["error"] = "stream_run 未产出 AGENT_FINISH 结果"
+            return base
         patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
         patch = patch_res.out if patch_res.ok else ""
         if not patch_res.ok:
@@ -216,8 +184,7 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
                 f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
             )
 
-        diag = dict(agent.diagnostics)
-        diag["edited_files"] = sorted(diag["edited_files"])
+        diag = diagnostics.to_dict()
         diag["context_flags"] = _worker_context_flags(config)
         diag["tools"] = _enabled_container_tools(config)
         diag["cache_hit_available"] = bool(result.usage.cache_hit_available)
@@ -251,7 +218,6 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
 
 
 __all__ = [
-    "InstrumentedCodeAgent",
     "build_worker_agent",
     "estimate_cost",
     "run_task",

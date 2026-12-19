@@ -302,6 +302,12 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 
 避免使用：预测（指代包含诊断的完整结果时）、报告。
 
+## worker 诊断
+
+单实例生成结果里的 `diagnostics`：由 `WorkerDiagnostics`（`eval/worker_diagnostics.py`）消费 `CodeAgent.stream_run` 的公开事件逐条累计，按单次运行新建，只含四项调用计数（`tool_calls`、`bash_calls`、`unknown_tools`、`tool_errors`）；`context_flags`、`tools`、`cache_hit_available` 由 `run_task` 拼入。参数解析失败的调用不计入；不再统计测试运行次数与编辑文件集合。
+
+避免使用：性能分析数据、agent 指标。
+
 ## 消融臂（arm）
 
 实验平台里的一组 Agent 配置（工具、上下文开关、安全开关、提示词等）的命名组合；MyCode worker 只执行其中一份配置，不知道臂的语义。

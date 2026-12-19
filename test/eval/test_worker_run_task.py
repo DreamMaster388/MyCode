@@ -1,11 +1,18 @@
 """worker 单实例 run_task：任务/结果契约与安全开关。"""
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from agents.agent.code_agent import CodeAgent
 from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config, ConfigError
+from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
+from agents.core.streaming import StreamEvent, StreamEventType
+from agents.tools.base import Tool, ToolParameter
+from agents.tools.response import ToolResponse, ToolStatus
+from agents.tools.result import ToolCallResult
 from eval import container_runner
 
 
@@ -26,22 +33,39 @@ class _FakeSandbox:
         pass
 
 
+class _ImageUnavailableSandbox(_FakeSandbox):
+    def ensure_image(self, pull_timeout=0):
+        return SimpleNamespace(ok=False, out="", err="image missing")
+
+
+class _StartFailedSandbox(_FakeSandbox):
+    def start(self):
+        return SimpleNamespace(ok=False, out="", err="start failed")
+
+
+def _finish_event(tool_name, result, call_id="c1", step=1):
+    return StreamEvent.create(
+        StreamEventType.TOOL_CALL_FINISH,
+        "WorkerAgent",
+        tool_call_id=call_id,
+        tool_name=tool_name,
+        result=result,
+        step=step,
+    )
+
+
 class _FakeAgent:
-    def __init__(self, result: RunResult):
+    """只实现 run_task 依赖的公开事件入口。"""
+
+    def __init__(self, result: RunResult, events=()):
         self._result = result
-        self.diagnostics = {
-            "tool_calls": {"Read": 1},
-            "bash_calls": 0,
-            "test_runs": 0,
-            "unknown_tools": 0,
-            "tool_errors": 0,
-            "edited_files": {"a.py"},
-        }
+        self._events = list(events)
         self.prompts = []
 
-    def run(self, text):
+    def stream_run(self, text, **kwargs):
         self.prompts.append(text)
-        return self._result
+        yield from self._events
+        yield StreamEvent.create(StreamEventType.AGENT_FINISH, "WorkerAgent", result=self._result)
 
 
 def _agent_result(
@@ -105,6 +129,14 @@ def _task():
     }
 
 
+def _early_diagnostics() -> dict[str, Any]:
+    return {
+        "cache_hit_available": False,
+        "context_flags": {"truncation": False, "summary": False, "recall": False},
+        "tools": ["Read", "Write", "Edit", "Bash", "Grep", "Glob"],
+    }
+
+
 def test_run_task_returns_single_instance_result(monkeypatch):
     captured = {}
     fake_agent = _FakeAgent(
@@ -120,7 +152,10 @@ def test_run_task_returns_single_instance_result(monkeypatch):
                 "tools": {},
                 "summary_calls": 0,
             },
-        )
+        ),
+        events=[
+            _finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok")),
+        ],
     )
 
     def fake_build_agent(config, sandbox):
@@ -141,11 +176,71 @@ def test_run_task_returns_single_instance_result(monkeypatch):
     assert record["steps"] == 3
     assert record["tokens"] == 12
     assert record["context_usage"]["categories"]["system"] == 1
-    assert record["diagnostics"]["edited_files"] == ["a.py"]
-    assert "path_guard" not in record["diagnostics"]
-    assert "path_guard_denials" not in record["diagnostics"]
+    diag = record["diagnostics"]
+    assert diag["tool_calls"] == {"Read": 1}
+    assert diag["bash_calls"] == 0
+    assert diag["unknown_tools"] == 0
+    assert diag["tool_errors"] == 0
+    assert "test_runs" not in diag
+    assert "edited_files" not in diag
+    assert diag["cache_hit_available"] is True
+    assert "path_guard" not in diag
+    assert "path_guard_denials" not in diag
     assert captured["sandbox"].kwargs["network"] == "none"
     assert fake_agent.prompts == ["fix it"]
+
+
+def test_run_task_without_finish_event_fails_without_counts(monkeypatch):
+    class _NoFinishAgent:
+        def __init__(self):
+            self.prompts = []
+
+        def stream_run(self, text, **kwargs):
+            self.prompts.append(text)
+            yield _finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok"))
+
+    monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
+    monkeypatch.setattr(
+        container_runner, "build_worker_agent", lambda config, sandbox: _NoFinishAgent()
+    )
+
+    record = container_runner.run_task(_config(), _task())
+
+    assert record["status"] == "error"
+    assert "stream_run 未产出 AGENT_FINISH 结果" in record["error"]
+    assert "tool_calls" not in record["diagnostics"]
+    assert record["diagnostics"]["tools"] == ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
+
+
+def test_run_task_maps_events_through_worker_diagnostics(monkeypatch):
+    events = [
+        _finish_event("Bash", ToolCallResult(ToolStatus.SUCCESS, "ok"), call_id="c1"),
+        _finish_event(
+            "Missing",
+            ToolCallResult(ToolStatus.ERROR, "❌ 错误：未找到工具 'Missing'", None),
+            call_id="c2",
+        ),
+    ]
+    events[1].data["result"] = ToolCallResult.for_unknown_tool("Missing")
+    events.append(
+        _finish_event(
+            "Echo",
+            ToolCallResult.for_invalid_arguments(ValueError("bad json")),
+            call_id="c3",
+        )
+    )
+    fake_agent = _FakeAgent(_agent_result(), events=events)
+
+    monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
+    monkeypatch.setattr(container_runner, "build_worker_agent", lambda config, sandbox: fake_agent)
+
+    record = container_runner.run_task(_config(), _task())
+
+    diag = record["diagnostics"]
+    assert diag["tool_calls"] == {"Bash": 1, "Missing": 1}
+    assert diag["bash_calls"] == 1
+    assert diag["unknown_tools"] == 1
+    assert diag["tool_errors"] == 1
 
 
 def test_worker_trace_must_be_disabled():
@@ -153,12 +248,163 @@ def test_worker_trace_must_be_disabled():
         container_runner.run_task(_config(trace={"enabled": True}), _task())
 
 
-def test_task_without_problem_statement_fails(monkeypatch):
+@pytest.mark.parametrize("field", ["problem_statement", "instance_id", "image"])
+def test_task_without_required_field_fails(monkeypatch, field):
     monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
     task = _task()
-    task.pop("problem_statement")
+    task.pop(field)
 
     record = container_runner.run_task(_config(), task)
 
     assert record["status"] == "error"
-    assert "problem_statement" in record["error"]
+    assert record["error"] == f"task 缺少 {field}"
+    assert record["diagnostics"] == _early_diagnostics()
+
+
+def test_run_task_image_unavailable_keeps_early_diagnostics(monkeypatch):
+    monkeypatch.setattr(container_runner, "DockerSandbox", _ImageUnavailableSandbox)
+
+    record = container_runner.run_task(_config(), _task())
+
+    assert record["status"] == "error"
+    assert record["error"].startswith("image unavailable: ")
+    assert "image missing" in record["error"]
+    assert record["diagnostics"] == _early_diagnostics()
+
+
+def test_run_task_container_start_failure_keeps_early_diagnostics(monkeypatch):
+    monkeypatch.setattr(container_runner, "DockerSandbox", _StartFailedSandbox)
+
+    record = container_runner.run_task(_config(), _task())
+
+    assert record["status"] == "error"
+    assert record["error"].startswith("container start failed: ")
+    assert "start failed" in record["error"]
+    assert record["diagnostics"] == _early_diagnostics()
+
+
+def test_run_task_exception_keeps_early_diagnostics(monkeypatch):
+    def boom(config, sandbox):
+        raise RuntimeError("agent boom")
+
+    monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
+    monkeypatch.setattr(container_runner, "build_worker_agent", boom)
+
+    record = container_runner.run_task(_config(), _task())
+
+    assert record["status"] == "error"
+    assert record["error"] == "RuntimeError: agent boom"
+    assert record["diagnostics"] == _early_diagnostics()
+
+
+class _StaticTool(Tool):
+    def __init__(self, name: str = "Echo", response: ToolResponse | None = None):
+        super().__init__(name, "返回固定响应的测试工具")
+        self._response = response if response is not None else ToolResponse.success("ok")
+
+    def run(self, parameters: dict[str, Any]) -> ToolResponse:
+        return self._response
+
+    def get_parameters(self) -> list[ToolParameter]:
+        return []
+
+
+def _ok_tool() -> Tool:
+    return _StaticTool("Echo")
+
+
+def _not_found_response_tool() -> Tool:
+    return _StaticTool("Echo", ToolResponse.error(code="NOT_FOUND", message="资源不存在"))
+
+
+def _error_like_success_tool() -> Tool:
+    return _StaticTool("Echo", ToolResponse.success("❌ 错误：未找到工具 'Missing' 但这是正常输出"))
+
+
+def _bash_tool() -> Tool:
+    return _StaticTool("Bash")
+
+
+class _OneToolLLM:
+    model = "fake-model"
+
+    def __init__(self, tool_name, arguments):
+        self._calls = 0
+        self._tool_name = tool_name
+        self._arguments = arguments
+
+    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        index = self._calls
+        self._calls += 1
+        if index % 2 == 0:
+            yield LLMStreamChunk(
+                type=LLMStreamChunkType.DONE,
+                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)],
+            )
+        else:
+            yield LLMStreamChunk(type=LLMStreamChunkType.CONTENT, text="完成")
+            yield LLMStreamChunk(type=LLMStreamChunkType.DONE)
+
+
+@pytest.mark.parametrize(
+    ("tool_factory", "tool_name", "arguments", "expected"),
+    [
+        pytest.param(
+            _ok_tool,
+            "Echo",
+            "{bad",
+            {"tool_calls": {}, "bash_calls": 0, "unknown_tools": 0, "tool_errors": 0},
+            id="invalid-arguments",
+        ),
+        pytest.param(
+            _not_found_response_tool,
+            "Echo",
+            "{}",
+            {"tool_calls": {"Echo": 1}, "bash_calls": 0, "unknown_tools": 0, "tool_errors": 1},
+            id="registry-not-found-response",
+        ),
+        pytest.param(
+            _ok_tool,
+            "Missing",
+            "{}",
+            {"tool_calls": {"Missing": 1}, "bash_calls": 0, "unknown_tools": 1, "tool_errors": 1},
+            id="unknown-tool",
+        ),
+        pytest.param(
+            _error_like_success_tool,
+            "Echo",
+            "{}",
+            {"tool_calls": {"Echo": 1}, "bash_calls": 0, "unknown_tools": 0, "tool_errors": 0},
+            id="error-like-success-output",
+        ),
+        pytest.param(
+            _bash_tool,
+            "Bash",
+            '{"command": "ls"}',
+            {"tool_calls": {"Bash": 1}, "bash_calls": 1, "unknown_tools": 0, "tool_errors": 0},
+            id="bash",
+        ),
+    ],
+)
+def test_run_task_counts_real_agent_events(
+    monkeypatch, tool_factory, tool_name, arguments, expected
+):
+    llm = _OneToolLLM(tool_name, arguments)
+    tool = tool_factory()
+    monkeypatch.setattr(container_runner, "build_llm", lambda config: llm)
+    monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
+    monkeypatch.setattr(container_runner, "build_container_tools", lambda sandbox, names: [tool])
+
+    record = container_runner.run_task(_config(), _task())
+
+    assert record["status"] == "ok"
+    diag = record["diagnostics"]
+    assert {key: diag[key] for key in expected} == expected
+
+
+def test_build_worker_agent_returns_code_agent(monkeypatch):
+    monkeypatch.setattr(container_runner, "build_llm", lambda config: object())
+
+    agent = container_runner.build_worker_agent(_config(), object())
+
+    assert type(agent) is CodeAgent
