@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agents.agent.code_agent import CodeAgent
+from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_factory import build_llm
 from agents.security import AccessPolicy, SecurityState
@@ -19,7 +20,9 @@ from agents.tools.builtin import (
     ReadTool,
     WriteTool,
 )
+from agents.tools.builtin.recall_tool import RecallTool
 from agents.tools.registry import ToolRegistry
+from agents.tools.runtime import ToolRuntime
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,12 +98,17 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(config.tools, name).enabled:
             registry.register_tool(tool_for(name))
 
+    history = HistoryManager()
+    if config.context.recall.enabled:
+        registry.register_tool(RecallTool(history))
+
     agent = CodeAgent(
         name="BaselineAgent",
         llm=build_llm(config),
         system_prompt=config.agent.prompt,
         config=config,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
+        history_manager=history,
         max_steps=config.agent.max_steps,
         max_run_tokens=config.agent.max_run_tokens,
     )

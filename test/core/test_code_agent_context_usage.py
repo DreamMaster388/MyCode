@@ -12,6 +12,7 @@ from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCal
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 CATEGORY_KEYS = {
     "system",
@@ -89,7 +90,7 @@ def _agent(llm, with_tool: bool = True) -> CodeAgent:
         name="context-usage",
         llm=llm,
         config=_config(),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         max_steps=5,
     )

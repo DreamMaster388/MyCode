@@ -15,6 +15,7 @@ from agents.core.streaming import StreamEventType
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 def _usage(prompt_tokens=100, completion_tokens=10, cached_tokens=0, available=True):
@@ -95,7 +96,7 @@ def _agent(llm, max_steps=3, max_run_tokens=0):
         name="result-check",
         llm=llm,
         config=_config(),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,

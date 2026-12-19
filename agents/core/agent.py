@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from .app_config import Config
 from .llm import HelloAgentsLLM
@@ -7,8 +7,7 @@ from .message import Message
 
 if TYPE_CHECKING:
     from ..agent.run import RunResult
-    from ..tools.registry import ToolRegistry
-    from ..tools.result import ToolCallResult
+    from ..context.history import HistoryManager
 
 
 class Agent(ABC):
@@ -18,7 +17,6 @@ class Agent(ABC):
     - HistoryManager: 原始记录与摘要存储
     - ContextBuilder: 上下文组装与 token 计量
     - TraceLogger: 可观测性（JSONL + HTML）
-    - ToolRegistry: 工具管理（可选）
     """
 
     def __init__(
@@ -27,25 +25,19 @@ class Agent(ABC):
         llm: HelloAgentsLLM,
         system_prompt: str | None = None,
         config: Config | None = None,
-        tool_registry: Optional["ToolRegistry"] = None,
+        history_manager: Optional["HistoryManager"] = None,
     ):
         self.name = name
         self.llm = llm
         self.system_prompt = system_prompt
         self.config = config or Config()
 
-        # 工具注册表(可选)
-        self.tool_registry = tool_registry
-
         # 上下文工程组件：工厂按开关装配，关闭的功能不实例化
-        from ..context.factory import build_context_components
+        from ..context.factory import build_context_builder
         from ..context.history import HistoryManager
 
-        self.history_manager = HistoryManager()
-        components = build_context_components(self.config, self.history_manager, self.llm)
-        self.context_builder = components.builder
-        if components.recall_tool is not None and self.tool_registry is not None:
-            self.tool_registry.register_tool(components.recall_tool)
+        self.history_manager = history_manager or HistoryManager()
+        self.context_builder = build_context_builder(self.config, self.history_manager, self.llm)
 
         # 可观测性组件
         from ..observability.trace_logger import TraceLogger
@@ -81,147 +73,3 @@ class Agent(ABC):
 
     def __repr__(self) -> str:
         return self.__str__()
-
-    # ==================== 工具调用通用能力 ====================
-
-    def _build_tool_schemas(self) -> list[dict[str, Any]]:
-        """构建工具 JSON Schema
-
-        Returns:
-            工具 schema 列表
-        """
-        if not self.tool_registry:
-            return []
-
-        schemas: list[dict[str, Any]] = []
-
-        for tool in self.tool_registry.get_all_tools():
-            properties: dict[str, Any] = {}
-            required: list[str] = []
-
-            try:
-                parameters = tool.get_parameters()
-            except Exception:
-                parameters = []
-
-            for param in parameters:
-                properties[param.name] = {
-                    "type": self._map_parameter_type(param.type),
-                    "description": param.description or "",
-                }
-                if properties[param.name]["type"] == "array" and param.items is not None:
-                    properties[param.name]["items"] = param.items
-                if param.default is not None:
-                    properties[param.name]["default"] = param.default
-                if getattr(param, "required", True):
-                    required.append(param.name)
-
-            schema: dict[str, Any] = {
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description or "",
-                    "parameters": {"type": "object", "properties": properties},
-                },
-            }
-            if required:
-                schema["function"]["parameters"]["required"] = required
-            schemas.append(schema)
-
-        return schemas
-
-    @staticmethod
-    def _map_parameter_type(param_type: str) -> str:
-        """将工具参数类型映射为 JSON Schema 允许的类型
-
-        Args:
-            param_type: 工具参数类型
-
-        Returns:
-            JSON Schema 类型
-        """
-        normalized = (param_type or "").lower()
-        if normalized in {"string", "number", "integer", "boolean", "array", "object"}:
-            return normalized
-        return "string"
-
-    def _convert_parameter_types(
-        self, tool_name: str, param_dict: dict[str, Any]
-    ) -> dict[str, Any]:
-        """根据工具定义转换参数类型
-
-        Args:
-            tool_name: 工具名称
-            param_dict: 参数字典
-
-        Returns:
-            类型转换后的参数字典
-        """
-        if not self.tool_registry:
-            return param_dict
-
-        tool = self.tool_registry.get_tool(tool_name)
-        if not tool:
-            return param_dict
-
-        try:
-            tool_params = tool.get_parameters()
-        except Exception:
-            return param_dict
-
-        type_mapping = {param.name: param.type for param in tool_params}
-        converted: dict[str, Any] = {}
-
-        for key, value in param_dict.items():
-            param_type = type_mapping.get(key)
-            if not param_type:
-                converted[key] = value
-                continue
-
-            try:
-                normalized = param_type.lower()
-                if normalized in {"number", "float"}:
-                    converted[key] = float(value)
-                elif normalized in {"integer", "int"}:
-                    converted[key] = int(value)
-                elif normalized in {"boolean", "bool"}:
-                    if isinstance(value, bool):
-                        converted[key] = value
-                    elif isinstance(value, (int, float)):
-                        converted[key] = bool(value)
-                    elif isinstance(value, str):
-                        converted[key] = value.lower() in {"true", "1", "yes"}
-                    else:
-                        converted[key] = bool(value)
-                else:
-                    converted[key] = value
-            except (TypeError, ValueError):
-                converted[key] = value
-
-        return converted
-
-    def _execute_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> "ToolCallResult":
-        """执行工具调用并返回结构化的调用结果
-
-        Args:
-            tool_name: 工具名称
-            arguments: 工具参数
-
-        Returns:
-            ToolCallResult: 含状态、已渲染的模型可见文本与失败原因
-        """
-        from ..tools.result import ToolCallResult
-
-        if not self.tool_registry:
-            return ToolCallResult.for_no_registry()
-
-        tool = self.tool_registry.get_tool(tool_name)
-        if not tool:
-            return ToolCallResult.for_unknown_tool(tool_name)
-
-        try:
-            typed_arguments = self._convert_parameter_types(tool_name, arguments)
-            response = self.tool_registry.execute_tool(tool_name, typed_arguments)
-            return ToolCallResult.from_response(response)
-        except Exception as e:
-            return ToolCallResult.for_exception(e)

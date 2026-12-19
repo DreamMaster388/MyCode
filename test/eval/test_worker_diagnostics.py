@@ -8,6 +8,7 @@ from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCal
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 from eval.worker_diagnostics import WorkerDiagnostics
 
 
@@ -73,7 +74,7 @@ def _agent(llm, tools=()):
         name="worker-check",
         llm=llm,
         config=Config(trace={"enabled": False}),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         max_steps=2,
     )
 

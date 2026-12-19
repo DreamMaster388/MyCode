@@ -13,6 +13,7 @@ from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCal
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 def _usage(prompt_tokens: int) -> dict:
@@ -73,7 +74,7 @@ def _agent(llm) -> CodeAgent:
         name="tool-usage",
         llm=llm,
         config=config,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         max_steps=5,
     )

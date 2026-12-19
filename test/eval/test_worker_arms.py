@@ -57,7 +57,7 @@ def test_arm_builds_worker_agent_with_expected_tools(monkeypatch):
 
     agent = container_runner.build_worker_agent(config, object())
 
-    names = {tool.name for tool in agent.tool_registry.get_all_tools()}
+    names = {tool.name for tool in agent.tool_runtime.registry.get_all_tools()}
     assert names == {"Bash", "Recall"}
     assert agent.system_prompt == config.agent.prompt
     assert agent.max_steps == 50

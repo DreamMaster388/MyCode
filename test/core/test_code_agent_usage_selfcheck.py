@@ -6,6 +6,7 @@ from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
 from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
+from agents.tools.runtime import ToolRuntime
 
 
 def _usage(prompt, completion, cache=0, available=True):
@@ -50,7 +51,7 @@ def _agent(max_steps=1):
     return CodeAgent(
         name="UsageCheck",
         llm=FakeLLM(),
-        tool_registry=ToolRegistry(),
+        tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=max_steps,
         config=Config(trace={"enabled": False}),
     )

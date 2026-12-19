@@ -8,6 +8,7 @@ from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse, ToolStatus
 from agents.tools.result import ToolCallFailure
+from agents.tools.runtime import ToolRuntime
 
 
 class _EchoTool(Tool):
@@ -97,7 +98,7 @@ def _agent(llm, tool=None):
         name="event-check",
         llm=llm,
         config=_config(),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         max_steps=3,
     )
 
@@ -117,7 +118,7 @@ def test_tool_call_emits_start_before_finish_with_full_payload():
     assert len(starts) == len(finishes) == 1
     assert starts[0].data["tool_call_id"] == "call-1"
     assert starts[0].data["tool_name"] == "Echo"
-    assert starts[0].data["args"] == {"path": "a.txt"}
+    assert starts[0].data["args"] == '{"path": "a.txt"}'
     assert starts[0].data["step"] == 1
     finish = finishes[0].data
     assert finish["result"].model_text == "工具结果"
@@ -142,7 +143,7 @@ def test_unparsable_arguments_still_form_a_tool_event():
     starts = _of_type(events, StreamEventType.TOOL_CALL_START)
     finishes = _of_type(events, StreamEventType.TOOL_CALL_FINISH)
     assert len(starts) == len(finishes) == 1
-    assert starts[0].data["args"] == {}
+    assert starts[0].data["args"] == "{bad"
     finish_result = finishes[0].data["result"]
     assert "工具参数格式错误" in finish_result.model_text
     assert finish_result.status is ToolStatus.ERROR
@@ -218,7 +219,7 @@ def _render_three_places(llm, tool=None, registry_tools=()):
         name="event-check",
         llm=llm,
         config=_config(),
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         max_steps=2,
     )
     recorder = _TraceRecorder()
@@ -276,12 +277,11 @@ def test_three_consumers_share_identical_text_on_unparsable_arguments():
     assert result.failure is ToolCallFailure.INVALID_ARGUMENTS
 
 
-def test_missing_registry_renders_same_text_everywhere():
+def test_missing_runtime_renders_same_text_everywhere():
     agent = CodeAgent(
         name="event-check",
         llm=_OneCallLLM(),
         config=_config(),
-        tool_registry=None,
         max_steps=2,
     )
     recorder = _TraceRecorder()

@@ -13,6 +13,7 @@ from agents.core.message import Message
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 def _usage(input_tokens, output_tokens, cached_tokens=0, available=True):
@@ -115,7 +116,7 @@ def _agent(llm, max_steps=3, max_run_tokens=0, with_tool=True, **overrides):
     return CodeAgent(
         name="summary-usage",
         llm=llm,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=_config(**overrides),
         max_steps=max_steps,

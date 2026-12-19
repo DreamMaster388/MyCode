@@ -18,6 +18,7 @@ from agents.core.message import Message
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 def _usage(prompt_tokens: int) -> dict:
@@ -113,7 +114,7 @@ def _agent(llm, config: Config, max_steps: int = 3) -> CodeAgent:
         name="summary-usage",
         llm=llm,
         config=config,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         max_steps=max_steps,
     )

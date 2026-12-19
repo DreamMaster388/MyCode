@@ -6,6 +6,7 @@ from agents.core.llm_response import LLMResponse, LLMStreamChunk, LLMStreamChunk
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
+from agents.tools.runtime import ToolRuntime
 
 
 class _LongOutputTool(Tool):
@@ -93,7 +94,7 @@ def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
     agent = CodeAgent(
         name="context-check",
         llm=llm,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=_config(),
         max_steps=3,
@@ -127,7 +128,7 @@ def test_agent_records_prompt_tokens_on_builder(monkeypatch):
     agent = CodeAgent(
         name="context-check",
         llm=llm,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=config,
         max_steps=3,
@@ -156,7 +157,7 @@ def test_conclude_instruction_is_temporary_and_not_recorded():
     agent = CodeAgent(
         name="context-check",
         llm=llm,
-        tool_registry=registry,
+        tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=_config(),
         max_steps=1,

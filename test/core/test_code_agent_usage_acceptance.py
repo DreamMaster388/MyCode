@@ -10,6 +10,7 @@ from agents.agent.code_agent import CodeAgent
 from agents.core.app_config import Config
 from agents.core.llm_response import LLMStreamChunk, LLMStreamChunkType, ToolCall
 from agents.tools.registry import ToolRegistry
+from agents.tools.runtime import ToolRuntime
 
 # ------------------------------------------------------------------ 辅助 --
 
@@ -69,7 +70,7 @@ def _agent(rounds, max_steps=6):
         name="acceptance",
         llm=_FakeLLM(rounds),
         config=_config(),
-        tool_registry=ToolRegistry(),
+        tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=max_steps,
     )
 
@@ -126,7 +127,7 @@ def test_r5_total_steps_counts_each_llm_round():
         name="acceptance",
         llm=llm,
         config=_config(),
-        tool_registry=ToolRegistry(),
+        tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )
 
@@ -232,7 +233,7 @@ def test_two_consecutive_runs_keep_independent_totals():
         name="acceptance",
         llm=llm,
         config=_config(),
-        tool_registry=ToolRegistry(),
+        tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )
 
@@ -261,7 +262,7 @@ def test_second_run_context_usage_is_independent_of_first():
         name="acceptance",
         llm=llm,
         config=_config(),
-        tool_registry=ToolRegistry(),
+        tool_runtime=ToolRuntime(ToolRegistry()),
         max_steps=6,
     )
 
