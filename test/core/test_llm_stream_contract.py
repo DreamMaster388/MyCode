@@ -71,9 +71,7 @@ def test_stream_only_interface_is_gone():
 
 
 def test_adapter_call_methods_are_both_abstract():
-    assert BaseLLMAdapter.__abstractmethods__ == frozenset(
-        {"create_client", "invoke", "stream"}
-    )
+    assert BaseLLMAdapter.__abstractmethods__ == frozenset({"create_client", "invoke", "stream"})
 
 
 @pytest.mark.parametrize("tools", [None, []])

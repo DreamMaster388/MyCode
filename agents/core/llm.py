@@ -98,9 +98,7 @@ class HelloAgentsLLM:
         )
 
     @staticmethod
-    def _tools_kwargs(
-        tools: list[dict] | None, tool_choice: str | dict, call_kwargs: dict
-    ) -> dict:
+    def _tools_kwargs(tools: list[dict] | None, tool_choice: str | dict, call_kwargs: dict) -> dict:
         """有工具时带上 tools 与 tool_choice，否则两者都不下发。"""
         if tools:
             call_kwargs["tools"] = tools
@@ -133,9 +131,7 @@ class HelloAgentsLLM:
 
         """
         args = self._call_kwargs() | kwargs
-        yield from self._adapter.stream(
-            messages, **self._tools_kwargs(tools, tool_choice, args)
-        )
+        yield from self._adapter.stream(messages, **self._tools_kwargs(tools, tool_choice, args))
 
     def _retry_with_back_off(self, fn, *args, **kwargs):
         cfg = self.retry_config

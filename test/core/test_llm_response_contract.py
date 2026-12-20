@@ -109,9 +109,9 @@ def test_tool_only_response_type_and_serialization_helpers_are_gone():
 def test_all_three_call_paths_return_the_same_result_type():
     plain = _adapter(_completion()).invoke([{"role": "user", "content": "hi"}])
     with_tools = _adapter(_completion()).invoke([{"role": "user", "content": "hi"}], tools=_SCHEMA)
-    streamed = list(
-        _adapter([_chunk(content="答案")]).stream([{"role": "user", "content": "hi"}])
-    )[-1]
+    streamed = list(_adapter([_chunk(content="答案")]).stream([{"role": "user", "content": "hi"}]))[
+        -1
+    ]
 
     assert type(plain) is LLMResponse
     assert type(with_tools) is LLMResponse
@@ -203,8 +203,8 @@ def test_stream_done_result_matches_non_stream_shape_for_the_same_payload():
 
 
 def test_stream_done_model_falls_back_to_configured_when_chunks_carry_none():
-    streamed = list(
-        _adapter([_chunk(content="答案")]).stream([{"role": "user", "content": "hi"}])
-    )[-1].result
+    streamed = list(_adapter([_chunk(content="答案")]).stream([{"role": "user", "content": "hi"}]))[
+        -1
+    ].result
 
     assert streamed.model == "configured-model"

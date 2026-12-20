@@ -69,9 +69,7 @@ def test_no_tools_sends_neither_tools_nor_tool_choice(tools):
 def test_non_empty_tools_sends_tools_and_tool_choice():
     adapter, recorder = _adapter_and_recorder()
 
-    _client(adapter).invoke(
-        [{"role": "user", "content": "hi"}], tools=_SCHEMA, tool_choice="none"
-    )
+    _client(adapter).invoke([{"role": "user", "content": "hi"}], tools=_SCHEMA, tool_choice="none")
 
     request = recorder.requests[0]
     assert request["tools"] == _SCHEMA

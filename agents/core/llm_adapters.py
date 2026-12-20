@@ -93,9 +93,7 @@ class BaseLLMAdapter(ABC):
         """非流式调用；tools 为非空列表时启用工具调用"""
 
     @abstractmethod
-    def stream(
-        self, messages: list[dict], **kwargs
-    ) -> Iterable[LLMStreamChunk]:
+    def stream(self, messages: list[dict], **kwargs) -> Iterable[LLMStreamChunk]:
         """流式调用，返回切片迭代器"""
 
     def _map_error(self, e: Exception) -> LLMException:
