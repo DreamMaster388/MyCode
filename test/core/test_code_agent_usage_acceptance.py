@@ -1,4 +1,4 @@
-"""验收测试：CodeAgent 在 stream_run 中为六项指标累计数据源（spec R1/R3/R5/R8）。
+"""验收测试：CodeAgent 在 run 中为六项指标累计数据源（spec R1/R3/R5/R8）。
 
 独立说明：本文件按 `docs/sdlc/feat/eval-add-metrics/spec.md` 推导断言，
 用假 LLM 驱动真实 CodeAgent 主循环；不联网、不调用真实模型。
@@ -46,15 +46,14 @@ def _agent(rounds, max_steps=6):
 
 
 def _run(agent):
-    events = list(agent.stream_run("fix it"))
-    return events, events[-1].data["result"]
+    return agent.run("fix it")
 
 
 # =================================================================== R1 ====
-# stream_run 每轮消费 usage，累计输入/输出/缓存进会话元数据。
+# run 每轮消费 usage，累计输入/输出/缓存进会话元数据。
 
 
-def test_r1_stream_run_accumulates_input_output_cached_tokens():
+def test_r1_run_accumulates_input_output_cached_tokens():
     agent = _agent(
         [
             _tool_call_round(_usage(100, 20, 40)),
@@ -62,19 +61,19 @@ def test_r1_stream_run_accumulates_input_output_cached_tokens():
         ]
     )
 
-    events, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.input_tokens == 150
     assert result.usage.output_tokens == 30
     assert result.usage.cached_tokens == 40
     assert result.usage.cache_hit_available is True
-    assert events[-1].type.value == "agent_finish"
+    assert result.status == "success"
 
 
 def test_r1_no_usage_rounds_keep_metrics_zero():
     agent = _agent([_done({})])
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.input_tokens == 0
     assert result.usage.output_tokens == 0
@@ -100,7 +99,7 @@ def test_r5_total_steps_counts_each_llm_round():
         max_steps=6,
     )
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert llm.calls == 2
     assert result.steps == 2
@@ -118,7 +117,7 @@ def test_r8_total_tokens_equals_input_plus_output():
         ]
     )
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.total_tokens == result.usage.input_tokens + result.usage.output_tokens
 
@@ -137,7 +136,7 @@ def test_r3_missing_cache_fields_record_zero_and_unavailable():
     }
     agent = _agent([_done(usage_without_cache)])
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.cached_tokens == 0
     assert result.usage.cache_hit_available is False
@@ -151,7 +150,7 @@ def test_r3_one_round_reports_cache_unavailable():
         ]
     )
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.cache_hit_available is False
 
@@ -163,7 +162,7 @@ def test_r3_one_round_reports_cache_unavailable():
 def test_stream_usage_missing_degrades_to_zero_and_unavailable():
     agent = _agent([_done({})])
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.steps == 1
     assert result.usage.input_tokens == 0
@@ -181,7 +180,7 @@ def test_any_round_without_usage_marks_cache_unavailable():
         ]
     )
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.steps == 2
     assert result.usage.cache_hit_available is False
@@ -205,8 +204,8 @@ def test_two_consecutive_runs_keep_independent_totals():
         max_steps=6,
     )
 
-    _, first = _run(agent)
-    _, second = _run(agent)
+    first = _run(agent)
+    second = _run(agent)
 
     assert first.usage.input_tokens == 100
     assert first.usage.output_tokens == 20
@@ -233,7 +232,7 @@ def test_second_run_context_usage_is_independent_of_first():
         max_steps=6,
     )
 
-    _, _ = _run(agent)
-    _, second = _run(agent)
+    _run(agent)
+    second = _run(agent)
 
     assert sum(second.context_usage["categories"].values()) == 50

@@ -1,4 +1,4 @@
-"""摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.stream_run）。"""
+"""摘要 usage 记账、预算与 trace 契约（Seam 3：CodeAgent.run）。"""
 
 from helpers import make_agent, stream_chunks
 
@@ -10,6 +10,7 @@ from agents.core.llm_response import (
     ToolCall,
 )
 from agents.core.message import Message
+from agents.observability.trace_recorder import TraceRecorder
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
@@ -89,12 +90,15 @@ class _SummaryAwareLLM:
         )
 
 
-class _TraceRecorder:
+class _TraceLogger:
     def __init__(self):
         self.events = []
 
     def log_event(self, event, payload, step=None):
         self.events.append((event, payload, step))
+
+    def finalize(self):
+        pass
 
 
 def _config(**overrides):
@@ -108,17 +112,18 @@ def _config(**overrides):
     )
 
 
-def _agent(llm, max_steps=3, max_run_tokens=0, with_tool=True, trace_logger=None, **overrides):
+def _agent(llm, max_steps=3, max_run_tokens=0, with_tool=True, trace=None, **overrides):
     registry = ToolRegistry()
     if with_tool:
         registry.register_tool(_NoopTool())
+    listeners = [TraceRecorder(trace)] if trace is not None else None
     return make_agent(
         llm,
         name="summary-usage",
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
         config=_config(**overrides),
-        trace_logger=trace_logger,
+        listeners=listeners,
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,
     )
@@ -137,8 +142,7 @@ def _seed_history(agent):
 
 
 def _run(agent):
-    events = list(agent.stream_run("fix it"))
-    return events, events[-1].data["result"]
+    return agent.run("fix it")
 
 
 def _anchor(agent: CodeAgent, prompt_tokens: int, history_max_id: int) -> None:
@@ -160,12 +164,12 @@ def test_summary_usage_is_counted_in_run_totals(capsys):
         summary_usage=_usage(7, 3, 2),
         main_usage=_usage(10, 1, 0),
     )
-    recorder = _TraceRecorder()
-    agent = _agent(llm, with_tool=False, trace_logger=recorder)
+    recorder = _TraceLogger()
+    agent = _agent(llm, with_tool=False, trace=recorder)
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert llm.summary_calls == 1
     assert llm.main_calls == 1
@@ -192,7 +196,7 @@ def test_summary_empty_usage_marks_cache_unavailable():
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert result.usage.input_tokens == 10
     assert result.usage.output_tokens == 1
@@ -205,12 +209,12 @@ def test_summary_without_real_usage_does_not_flip_cache_marker():
         summary_error=RuntimeError("boom"),
         main_usage=_usage(10, 1, 0),
     )
-    recorder = _TraceRecorder()
-    agent = _agent(llm, trace_logger=recorder)
+    recorder = _TraceLogger()
+    agent = _agent(llm, trace=recorder)
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    _, result = _run(agent)
+    result = _run(agent)
 
     assert llm.summary_calls == 1
     assert result.usage.input_tokens == 10
@@ -235,9 +239,9 @@ def test_summary_usage_is_included_in_run_budget():
     _seed_history(agent)
     _anchor(agent, 51, 5)
 
-    events, result = _run(agent)
+    result = _run(agent)
 
-    assert events[-1].data["result"].status == "budget"
+    assert result.status == "budget"
     assert llm.summary_calls == 2
     assert llm.conclude_calls == 1
     assert result.usage.input_tokens == 35
@@ -253,13 +257,13 @@ def test_summary_usage_from_conclude_build_is_counted():
         main_tool_calls=[ToolCall(id="c1", name="Noop", arguments="{}")],
         conclude_usage=_usage(5, 1, 0),
     )
-    recorder = _TraceRecorder()
-    agent = _agent(llm, max_steps=1, trace_logger=recorder)
+    recorder = _TraceLogger()
+    agent = _agent(llm, max_steps=1, trace=recorder)
     _seed_history(agent)
 
-    events, result = _run(agent)
+    result = _run(agent)
 
-    assert events[-1].data["result"].status == "max_steps"
+    assert result.status == "max_steps"
     assert llm.summary_calls == 2
     assert llm.conclude_calls == 1
     assert result.usage.input_tokens == 70

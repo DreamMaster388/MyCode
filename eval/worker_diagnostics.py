@@ -1,13 +1,13 @@
-"""worker 诊断统计：从公开运行事件累计单次运行的工具调用计数。
+"""worker 诊断统计：从运行事件累计单次运行的工具调用计数。
 
-按单次运行新建一份，逐事件消费，不持有 Agent 引用。
+按单次运行新建，逐事件消费，不持有 Agent 引用；作为事件监听者装配进 `CodeAgent`。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from agents.core.streaming import StreamEvent, StreamEventType
+from agents.agent.event import AgentEvent, ToolCallFinished
 from agents.tools.response import ToolStatus
 from agents.tools.result import ToolCallFailure, ToolCallResult
 
@@ -25,14 +25,14 @@ class WorkerDiagnostics:
         self._unknown_tools = 0
         self._tool_errors = 0
 
-    def record(self, event: StreamEvent) -> None:
-        """消费一个公开运行事件。"""
-        if event.type is not StreamEventType.TOOL_CALL_FINISH:
+    def __call__(self, event: AgentEvent) -> None:
+        """作为事件监听者消费一个运行事件。"""
+        if not isinstance(event, ToolCallFinished):
             return
-        result: ToolCallResult = event.data["result"]
+        result: ToolCallResult = event.result
         if result.failure is ToolCallFailure.INVALID_ARGUMENTS:
             return
-        key = (event.data.get("tool_name") or "").strip()
+        key = (event.tool_name or "").strip()
         self._tool_calls[key] = self._tool_calls.get(key, 0) + 1
         if key.lower() == "bash":
             self._bash_calls += 1

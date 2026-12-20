@@ -92,7 +92,7 @@ def test_tool_output_full_text_reaches_next_request(tmp_path, monkeypatch):
         max_steps=3,
     )
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert tool.calls == 1
     assert len(llm.requests) == 2
@@ -134,7 +134,7 @@ def test_agent_records_prompt_tokens_on_builder(monkeypatch):
 
     monkeypatch.setattr(agent.context_builder, "record_prompt_tokens", spy)
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert [tokens for _, tokens in recorded] == [10, 95]
     assert [result.history_max_id for result, _ in recorded] == [0, 2]
@@ -154,7 +154,7 @@ def test_conclude_instruction_is_temporary_and_not_recorded():
         max_steps=1,
     )
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert len(llm.conclude_requests) == 1
     assert llm.conclude_requests[0][-1] == {

@@ -4,7 +4,7 @@ from helpers import StreamLLM, make_context_builder, make_history, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.core.message import Message
-from agents.core.streaming import StreamEventType
+from agents.observability.trace_recorder import TraceRecorder
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
 
@@ -89,18 +89,19 @@ def test_injected_trace_recorder_gets_no_session_start_from_agent():
         llm=llm,
         context_builder=make_context_builder(llm=llm),
         tool_runtime=_runtime(),
-        trace_logger=recorder,
+        listeners=[TraceRecorder(recorder)],
         max_steps=2,
     )
 
-    list(agent.stream_run("hi"))
+    agent.run("hi")
 
     names = [name for name, _, _ in recorder.events]
     assert "session_start" not in names
-    assert "session_end" in names
+    assert names == ["model_output", "session_end"]
+    assert recorder.finalized == 0
 
 
-def test_no_trace_recorder_means_no_trace_calls():
+def test_no_listeners_means_no_consumer_is_called():
     llm = StreamLLM(
         [
             stream_chunks(
@@ -116,7 +117,7 @@ def test_no_trace_recorder_means_no_trace_calls():
         max_steps=2,
     )
 
-    events = list(agent.stream_run("hi"))
+    result = agent.run("hi")
 
-    assert events[-1].type == StreamEventType.AGENT_FINISH
-    assert agent.trace_logger is None
+    assert result.final_text == "done"
+    assert agent.listeners == []

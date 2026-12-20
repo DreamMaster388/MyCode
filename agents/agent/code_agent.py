@@ -1,12 +1,22 @@
-from collections.abc import Iterator
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..context.usage_tracker import ContextUsageTracker
 from ..core.llm import HelloAgentsLLM
-from ..core.llm_response import LLMStreamChunkType, ToolCall
+from ..core.llm_response import LLMResponse, LLMStreamChunkType, ToolCall
 from ..core.message import Message
-from ..core.streaming import StreamEvent, StreamEventType
 from ..tools.runtime import ToolRuntime
+from .event import (
+    AgentEvent,
+    AgentFinished,
+    ErrorOccurred,
+    LLMDelta,
+    LLMFinished,
+    SummaryFinished,
+    ToolCallFinished,
+    ToolCallStarted,
+)
 from .run import RunResult, RunStatus, RunUsage
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
@@ -20,7 +30,6 @@ DEFAULT_CODEC_SYSTEM_PROMPT = (
 
 if TYPE_CHECKING:
     from ..context.builder import ContextBuilder, ContextBuildResult
-    from ..tools.runtime import ToolRuntime
 
 
 class CodeAgent:
@@ -30,7 +39,7 @@ class CodeAgent:
         llm: HelloAgentsLLM,
         context_builder: "ContextBuilder",
         tool_runtime: "ToolRuntime | None" = None,
-        trace_logger: Any = None,
+        listeners: "list[Callable[[AgentEvent], None]] | None" = None,
         system_prompt: str | None = None,
         max_steps: int = 25,
         max_run_tokens: int = 0,
@@ -41,7 +50,7 @@ class CodeAgent:
             llm: HelloAgentsLLM 实例。
             context_builder: 调用方装配好的上下文构建器（历史从它的 history 取）。
             tool_runtime: 工具运行时（可选；不传等价于没有任何工具）。
-            trace_logger: 调用方装配好的 Trace 记录器（缺省即不开 Trace）。
+            listeners: 运行事件监听者列表（缺省即无消费者）。
             system_prompt: 系统提示词（默认使用 DEFAULT_CODEC_SYSTEM_PROMPT)。
             max_steps: 最大交互步数，默认 25。
             max_run_tokens: 单次 run 的 token 预算,0 表示不限（默认 0)。
@@ -51,33 +60,21 @@ class CodeAgent:
         self.llm = llm
         self.system_prompt = system_prompt or DEFAULT_CODEC_SYSTEM_PROMPT
         self.context_builder = context_builder
-        self.trace_logger = trace_logger
         self.tool_runtime = tool_runtime or ToolRuntime(None)
+        self.listeners = list(listeners or [])
         self.max_steps = max_steps
         self.max_run_tokens = max_run_tokens
         self._run_index = 0
 
+    # ------------- 事件分发 -------------
+    def emit(self, event: AgentEvent) -> None:
+        """按注册顺序把事件交给每个监听者；监听者异常直接向上传播。"""
+        for listener in self.listeners:
+            listener(event)
+
     # ------------- 主循环 -------------
-    def run(self, input_text: str, **kwargs) -> RunResult:
-        """运行 CodeAgent（非流式入口，内部消费 stream_run）"""
-        result: RunResult | None = None
-        for ev in self.stream_run(input_text, **kwargs):
-            if ev.type == StreamEventType.AGENT_FINISH:
-                result = ev.data["result"]
-        if result is None:
-            raise RuntimeError("stream_run 未产出 AGENT_FINISH 结果")
-        return result
-
-    def stream_run(self, input_text: str, **kwargs) -> Iterator[StreamEvent]:
-        """流式运行 CodeAgent agentic 循环
-
-        Yields:
-            StreamEvent:
-            - THINKING:   思考过程增量
-            - LLM_CHUNK:  正文增量
-            - AGENT_FINISH: 运行结束，data.result 为本次 RunResult
-        """
-
+    def run(self, input_text: str) -> RunResult:
+        """运行 CodeAgent agentic 循环，运行事件逐个分发给监听者。"""
         from datetime import datetime
 
         self._run_index += 1
@@ -96,23 +93,18 @@ class CodeAgent:
         step = 0
 
         def _consume_summary(outcome, summary_step: int) -> None:
-            """消费构建结果里的摘要结果：记账并写 trace。"""
+            """消费构建结果里的摘要结果：记账并分发摘要事件。"""
             if outcome is None:
                 return
             run_usage.record(outcome.usage)
             tracker.record_summary_call(outcome.usage)
-            self._log(
-                "summary",
-                {
-                    "mode": outcome.mode,
-                    "degraded": outcome.degraded,
-                    "error": outcome.error,
-                    "usage": outcome.usage,
-                    "latency_ms": outcome.latency_ms,
-                    "content": outcome.message.content,
-                },
-                step=summary_step,
-                run=run_index,
+            self.emit(
+                SummaryFinished(
+                    run_index=run_index,
+                    step=summary_step,
+                    timestamp=time.time(),
+                    outcome=outcome,
+                )
             )
 
         # ------------ 运行循环 -------------
@@ -123,6 +115,7 @@ class CodeAgent:
             round_usage: dict[str, Any] = {}
             content = ""
             reasoning_content: str | None = None
+            response: LLMResponse | None = None
 
             # 1) 调用 LLM（Function Calling）：上下文每次由 builder 构建
             try:
@@ -131,21 +124,27 @@ class CodeAgent:
                 tracker.begin_request(request_messages, built.labels, schemas)
                 _consume_summary(built.summary, step)
                 for chunk in self.llm.stream(
-                    messages=request_messages, tools=schemas or None, tool_choice="auto", **kwargs
+                    messages=request_messages, tools=schemas or None, tool_choice="auto"
                 ):
                     if chunk.type == LLMStreamChunkType.THINKING:
-                        yield StreamEvent.create(
-                            StreamEventType.THINKING,
-                            self.name,
-                            text=chunk.text,
-                            step=step,
+                        self.emit(
+                            LLMDelta(
+                                run_index=run_index,
+                                step=step,
+                                timestamp=time.time(),
+                                kind="thinking",
+                                text=chunk.text,
+                            )
                         )
                     elif chunk.type == LLMStreamChunkType.CONTENT:
-                        yield StreamEvent.create(
-                            StreamEventType.LLM_CHUNK,
-                            self.name,
-                            text=chunk.text,
-                            step=step,
+                        self.emit(
+                            LLMDelta(
+                                run_index=run_index,
+                                step=step,
+                                timestamp=time.time(),
+                                kind="content",
+                                text=chunk.text,
+                            )
                         )
                     elif chunk.type == LLMStreamChunkType.DONE:
                         result = chunk.result
@@ -154,15 +153,18 @@ class CodeAgent:
                             reasoning_content = result.reasoning_content
                             final_calls = result.tool_calls or []
                             round_usage = result.usage or {}
+                            response = result
             except Exception as e:
                 tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
                 status = RunStatus.ERROR
-                yield StreamEvent.create(
-                    StreamEventType.ERROR,
-                    self.name,
-                    text=final_text,
-                    step=step,
+                self.emit(
+                    ErrorOccurred(
+                        run_index=run_index,
+                        step=step,
+                        timestamp=time.time(),
+                        message=final_text,
+                    )
                 )
                 break
 
@@ -180,16 +182,22 @@ class CodeAgent:
             for tool_call in final_calls:
                 tracker.count_tool_call(tool_call.name)
 
-            self._log(
-                "model_output",
-                {
-                    "content": content,
-                    "tool_calls": len(final_calls) if final_calls else 0,
-                    "usage": round_usage or {},
-                    "reasoning_content": reasoning_content,
-                },
-                step=step,
-                run=run_index,
+            if response is None:
+                response = LLMResponse(
+                    content=content,
+                    model="",
+                    tool_calls=final_calls,
+                    usage=round_usage,
+                    reasoning_content=reasoning_content,
+                )
+
+            self.emit(
+                LLMFinished(
+                    run_index=run_index,
+                    step=step,
+                    timestamp=time.time(),
+                    response=response,
+                )
             )
 
             # 2) 自然终止: 没有工具调用，模型输出就是最终答案
@@ -207,38 +215,26 @@ class CodeAgent:
                 tool_call_id = tc.id
                 tool_name = tc.name
 
-                yield StreamEvent.create(
-                    StreamEventType.TOOL_CALL_START,
-                    self.name,
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    args=tc.arguments,
-                    step=step,
-                )
-                self._log(
-                    "tool_call",
-                    {"tool_name": tool_name, "tool_call_id": tool_call_id, "args": tc.arguments},
-                    step=step,
-                    run=run_index,
+                self.emit(
+                    ToolCallStarted(
+                        run_index=run_index,
+                        step=step,
+                        timestamp=time.time(),
+                        tool_call_id=tool_call_id,
+                        tool_name=tool_name,
+                        args=tc.arguments,
+                    )
                 )
                 result = self.tool_runtime.run_tool_call(tc)
-                yield StreamEvent.create(
-                    StreamEventType.TOOL_CALL_FINISH,
-                    self.name,
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    result=result,
-                    step=step,
-                )
-                self._log(
-                    "tool_result",
-                    {
-                        "tool_name": tool_name,
-                        "tool_call_id": tool_call_id,
-                        "result": result.model_text,
-                    },
-                    step=step,
-                    run=run_index,
+                self.emit(
+                    ToolCallFinished(
+                        run_index=run_index,
+                        step=step,
+                        timestamp=time.time(),
+                        tool_call_id=tool_call_id,
+                        tool_name=tool_name,
+                        result=result,
+                    )
                 )
                 self._record_llm_message(
                     {
@@ -251,7 +247,7 @@ class CodeAgent:
             # 5) token 预算检查（步数上限由 while 条件处理）
             if self._budget_exhausted(run_usage.total_tokens):
                 final_text, conclude_built = self._conclude(
-                    schemas, step, run_index, run_usage, tracker, **kwargs
+                    schemas, step, run_index, run_usage, tracker
                 )
                 _consume_summary(conclude_built.summary, step + 1)
                 status = RunStatus.BUDGET
@@ -259,7 +255,7 @@ class CodeAgent:
         else:
             # while 未 break，达到最大步数
             final_text, conclude_built = self._conclude(
-                schemas, step, run_index, run_usage, tracker, **kwargs
+                schemas, step, run_index, run_usage, tracker
             )
             _consume_summary(conclude_built.summary, step + 1)
             status = RunStatus.MAX_STEPS
@@ -276,26 +272,16 @@ class CodeAgent:
             context_usage=tracker.to_dict(),
         )
 
-        self._log(
-            "session_end",
-            {
-                "duration": result.duration_seconds,
-                "total_steps": result.steps,
-                "total_tokens": result.usage.total_tokens,
-                "input_tokens": result.usage.input_tokens,
-                "output_tokens": result.usage.output_tokens,
-                "cached_tokens": result.usage.cached_tokens,
-                "status": result.status.value,
-            },
-            step=result.steps,
-            run=run_index,
+        self.emit(
+            AgentFinished(
+                run_index=run_index,
+                step=result.steps,
+                timestamp=time.time(),
+                result=result,
+            )
         )
 
-        yield StreamEvent.create(
-            StreamEventType.AGENT_FINISH,
-            self.name,
-            result=result,
-        )
+        return result
 
     # -------------------- 终止兜底（修复残渣 bug） --------------------
     _CONCLUDE_INSTRUCTION = (
@@ -311,7 +297,6 @@ class CodeAgent:
         run_index,
         run_usage: RunUsage,
         tracker: ContextUsageTracker,
-        **kwargs,
     ) -> "tuple[str, ContextBuildResult]":
         """在预算耗尽或达到最大步数时，收敛为纯文本最终结论。
 
@@ -340,26 +325,25 @@ class CodeAgent:
             run_usage.record(usage)
             return usage
 
+        def _emit_finished(resp) -> None:
+            self.emit(
+                LLMFinished(
+                    run_index=run_index,
+                    step=step + 1,
+                    timestamp=time.time(),
+                    response=resp,
+                )
+            )
+
         # 主通道：保留工具但强制 tool_choice="none"
         if schemas:
             tracker.begin_request(final_messages, labels, schemas)
             try:
-                resp = self.llm.invoke(
-                    messages=final_messages, tools=schemas, tool_choice="none", **kwargs
-                )
+                resp = self.llm.invoke(messages=final_messages, tools=schemas, tool_choice="none")
                 text = (resp.content or "").strip()
                 if text:
-                    usage = _commit(resp)
-                    self._log(
-                        "model_output",
-                        {
-                            "content": text,
-                            "tool_calls": 0,
-                            "usage": usage,
-                        },
-                        step=step + 1,
-                        run=run_index,
-                    )
+                    _commit(resp)
+                    _emit_finished(resp)
                     return text, built
             except Exception:
                 pass
@@ -367,20 +351,11 @@ class CodeAgent:
         # 降级：无工具/不支持 none 时用普通 invoke
         tracker.begin_request(final_messages, labels, None)
         try:
-            resp = self.llm.invoke(final_messages, **kwargs)
+            resp = self.llm.invoke(final_messages)
             text = (resp.content or "").strip()
             if text:
-                usage = _commit(resp)
-                self._log(
-                    "model_output",
-                    {
-                        "content": text,
-                        "tool_calls": 0,
-                        "usage": usage,
-                    },
-                    step=step + 1,
-                    run=run_index,
-                )
+                _commit(resp)
+                _emit_finished(resp)
                 return text, built
         except Exception:
             pass
@@ -422,17 +397,3 @@ class CodeAgent:
         recorded = Message.from_llm_dict(message)
         self.context_builder.history.append(recorded)
         return recorded
-
-    # -------------------- 可观测性 --------------------
-    def _log(
-        self, event: str, payload: dict[str, Any], step: int | None = None, run: int | None = None
-    ) -> None:
-        """记录日志"""
-        if not self.trace_logger:
-            return
-
-        if run is not None:
-            payload = dict(payload)
-            payload.setdefault("run_index", run)
-
-        self.trace_logger.log_event(event, payload, step=step)

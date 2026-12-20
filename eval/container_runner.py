@@ -15,7 +15,6 @@ from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_factory import build_llm
-from agents.core.streaming import StreamEventType
 from agents.tools.builtin.recall_tool import RecallTool
 from agents.tools.registry import ToolRegistry
 from agents.tools.runtime import ToolRuntime
@@ -50,7 +49,9 @@ def _enabled_container_tools(config: Config) -> list[str]:
     return names
 
 
-def build_worker_agent(config: Config, sandbox: DockerSandbox) -> CodeAgent:
+def build_worker_agent(
+    config: Config, sandbox: DockerSandbox, listeners: list[Any] | None = None
+) -> CodeAgent:
     """按一份固定配置构造单实例 worker 的 agent；不读本地 trace。
 
     `.env` 在这里才加载（而非 import 时）：只在真正构造 LLM 前读取环境变量，
@@ -73,7 +74,7 @@ def build_worker_agent(config: Config, sandbox: DockerSandbox) -> CodeAgent:
         tool_runtime=ToolRuntime(registry),
         system_prompt=config.agent.prompt,
         context_builder=context_builder,
-        trace_logger=None,
+        listeners=listeners,
         max_steps=config.agent.max_steps,
         max_run_tokens=config.agent.max_run_tokens,
     )
@@ -177,16 +178,9 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
             return base
 
         t0 = time.time()
-        agent = build_worker_agent(config, sandbox)
         diagnostics = WorkerDiagnostics()
-        result = None
-        for event in agent.stream_run(problem):
-            diagnostics.record(event)
-            if event.type is StreamEventType.AGENT_FINISH:
-                result = event.data["result"]
-        if result is None:
-            base["error"] = "stream_run 未产出 AGENT_FINISH 结果"
-            return base
+        agent = build_worker_agent(config, sandbox, listeners=[diagnostics])
+        result = agent.run(problem)
         patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
         patch = patch_res.out if patch_res.ok else ""
         if not patch_res.ok:

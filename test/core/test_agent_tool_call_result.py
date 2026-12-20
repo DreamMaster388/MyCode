@@ -45,7 +45,7 @@ def test_history_keeps_the_rendered_text_of_tool_result():
         max_steps=2,
     )
 
-    list(agent.stream_run("go"))
+    agent.run("go")
 
     tool_messages = [m for m in agent.context_builder.history.get_history() if m.role == "tool"]
     assert tool_messages and tool_messages[-1].content == "工具结果"

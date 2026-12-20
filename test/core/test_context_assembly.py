@@ -103,7 +103,7 @@ def test_all_switches_off_keeps_full_tool_output():
     llm = _RecordingLLM(tool_calls=[ToolCall(id="c1", name="LongOutput", arguments="{}")])
     agent = _agent(llm, _config(), tool)
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert tool.calls == 1
     assert _second_tool_message(llm) == long_text
@@ -126,7 +126,7 @@ def test_only_truncation_prunes_tool_output():
         tool,
     )
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     content = _second_tool_message(llm)
     assert "已裁剪" in content
@@ -139,7 +139,7 @@ def test_only_recall_keeps_tool_output_unpruned():
     llm = _RecordingLLM(tool_calls=[ToolCall(id="c1", name="LongOutput", arguments="{}")])
     agent = _agent(llm, _config(recall={"enabled": True}), tool)
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert _second_tool_message(llm) == long_text
 
@@ -149,7 +149,7 @@ def test_summary_off_sends_existing_summary_as_user():
     agent = _agent(llm, _config())
     agent.context_builder.history.append(Message("OLD SUMMARY", "summary", replace=[0]))
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     sent = llm.requests[0]
     assert {"role": "user", "content": "OLD SUMMARY"} in sent
@@ -174,7 +174,7 @@ def test_only_summary_generates_summary_and_hides_recall():
     ):
         agent.context_builder.history.append(Message(content, role))
 
-    list(agent.stream_run("run"))
+    agent.run("run")
 
     assert llm.summary_calls == 1
     assert any(message.role == "summary" for message in agent.context_builder.history.get_history())
