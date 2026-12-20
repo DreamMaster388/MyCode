@@ -62,7 +62,14 @@ class _SummaryAwareLLM:
         self.conclude_calls = 0
         self.summary_messages = None
 
-    def invoke(self, messages, **kwargs):
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
+        if tools:
+            self.conclude_calls += 1
+            return LLMResponse(
+                content="concluded",
+                model=self.model,
+                usage=dict(self.conclude_usage),
+            )
         self.summary_calls += 1
         self.summary_messages = messages
         if self.summary_error is not None:
@@ -73,20 +80,12 @@ class _SummaryAwareLLM:
             usage=dict(self.summary_usage),
         )
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.main_calls += 1
         yield from stream_chunks(
             tool_calls=self.main_tool_calls,
             usage=dict(self.main_usage),
             model=self.model,
-        )
-
-    def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        self.conclude_calls += 1
-        return LLMResponse(
-            content="concluded",
-            model=self.model,
-            usage=dict(self.conclude_usage),
         )
 
 

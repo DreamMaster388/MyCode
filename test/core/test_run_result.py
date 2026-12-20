@@ -50,21 +50,20 @@ class _ScriptedLLM:
         self.error = error
         self.conclude_calls = 0
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         if self.error is not None:
             raise self.error
         yield from self.rounds.pop(0)
 
-    def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
+        if not tools:
+            raise AssertionError("本用例不应走降级收尾")
         self.conclude_calls += 1
         return LLMResponse(
             content=self.conclude_text,
             model=self.model,
             usage=dict(self.conclude_usage),
         )
-
-    def invoke(self, messages, **kwargs):
-        raise AssertionError("本用例不应走降级收尾")
 
 
 class _TraceRecorder:

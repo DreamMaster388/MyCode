@@ -53,7 +53,7 @@ class _ToolCallLLM:
         self._tool_name = tool_name
         self._arguments = arguments
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         index = self._calls
         self._calls += 1
         if index % 2 == 0:

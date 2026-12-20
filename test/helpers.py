@@ -14,9 +14,9 @@ from agents.context.factory import build_context_builder
 from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_response import (
+    LLMResponse,
     LLMStreamChunk,
     LLMStreamChunkType,
-    LLMToolResponse,
     ToolCall,
 )
 from agents.tools.runtime import ToolRuntime
@@ -96,7 +96,7 @@ def stream_chunks(
     """按真实流式契约构造一次模型调用的切片序列。
 
     增量只承载正文与思考（THINKING/CONTENT 的 text），
-    结构化字段全部在 DONE 的 result（LLMToolResponse）里。
+    结构化字段全部在 DONE 的 result（LLMResponse）里。
     """
     chunks: list[LLMStreamChunk] = []
     if reasoning:
@@ -106,7 +106,7 @@ def stream_chunks(
     chunks.append(
         LLMStreamChunk(
             type=LLMStreamChunkType.DONE,
-            result=LLMToolResponse(
+            result=LLMResponse(
                 content=text,
                 tool_calls=list(tool_calls or []),
                 model=model,
@@ -136,12 +136,11 @@ class StreamLLM:
             stream_chunks(**{"model": model, **round_}) if isinstance(round_, dict) else round_
             for round_ in rounds
         ]
-        self.invoke_calls = 0
         self.conclude_calls = 0
         self.calls = 0
         self.requests: list[list[dict[str, Any]]] = []
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         if not self.rounds:
             raise AssertionError("假 LLM 没有下一个待返回的轮次")
         self.calls += 1
@@ -149,10 +148,6 @@ class StreamLLM:
         yield from self.rounds.pop(0)
 
     def invoke(self, *args, **kwargs):
-        self.invoke_calls += 1
-        raise AssertionError("本用例不应触发收尾")
-
-    def invoke_with_tools(self, *args, **kwargs):
         self.conclude_calls += 1
         raise AssertionError("本用例不应触发收尾")
 

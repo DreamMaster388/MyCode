@@ -23,7 +23,6 @@ from .llm_response import (
     LLMResponse,
     LLMStreamChunk,
     LLMStreamChunkType,
-    LLMToolResponse,
     ToolCall,
 )
 
@@ -84,22 +83,20 @@ class BaseLLMAdapter(ABC):
         pass
 
     @abstractmethod
-    def invoke(self, messages: list[dict], **kwargs) -> LLMResponse:
-        """非流式调用"""
-        # invoke 一次性返回完整结果，包括content+tool_calls+usage统计+耗时等元数据，消费者一次性拿到完整结果  # noqa: E501
+    def invoke(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
+    ) -> LLMResponse:
+        """非流式调用；tools 为非空列表时启用工具调用"""
 
     @abstractmethod
-    def invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], **kwargs
-    ) -> LLMToolResponse:
-        """工具调用（Function Calling）"""
-        pass
-
-    def stream_invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], **kwargs
+    def stream(
+        self, messages: list[dict], **kwargs
     ) -> Iterable[LLMStreamChunk]:
-        """流式调用并支持工具调用（Function Calling），子类应实现"""
-        raise NotImplementedError
+        """流式调用，返回切片迭代器"""
 
     def _map_error(self, e: Exception) -> LLMException:
         """将 SDK 异常映射为统一 LLMException（子类可覆盖）"""
@@ -142,97 +139,99 @@ class OpenAIAdapter(BaseLLMAdapter):
             default_headers=self._default_headers or None,
         )
 
-    def invoke(self, messages: list[dict], **kwargs) -> LLMResponse:
-        """非流式调用"""
+    def _parse_tool_calls(self, message: Any) -> list[ToolCall]:
+        result: list[ToolCall] = []
+        for tc in getattr(message, "tool_calls", None) or []:
+            result.append(
+                ToolCall(id=tc.id, name=tc.function.name, arguments=tc.function.arguments)
+            )
+        return result
+
+    def _make_result(
+        self,
+        *,
+        content: str | None,
+        tool_calls: list[ToolCall],
+        model: str | None,
+        usage: dict,
+        latency_ms: int,
+        reasoning_content: str | None,
+        finish_reason: str | None,
+    ) -> LLMResponse:
+        """完整结果构造：统一正文归一、模型名回退与字段拼装。"""
+        return LLMResponse(
+            content=content or "",
+            model=model or self.model,
+            tool_calls=tool_calls,
+            usage=usage,
+            latency_ms=latency_ms,
+            reasoning_content=reasoning_content,
+            finish_reason=finish_reason,
+        )
+
+    def _request(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
+    ) -> dict[str, Any]:
+        """非流式与流式共用的请求构造：有工具时带上 tools 与 tool_choice，否则两者都不下发。"""
+        request: dict[str, Any] = {"model": self.model, "messages": messages, **kwargs}
+        if tools:
+            request["tools"] = tools
+            request["tool_choice"] = tool_choice
+        return request
+
+    def invoke(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
+    ) -> LLMResponse:
+        """非流式调用；tools 为非空列表时启用工具调用"""
         if not self._client:
             self._client = self.create_client()
 
+        request = self._request(messages, tools, tool_choice, **kwargs)
         start_time = time.time()
-
         try:
-            response = self._client.chat.completions.create(
-                model=self.model, messages=messages, **kwargs
-            )
-
+            response = self._client.chat.completions.create(**request)
             latency_ms = int((time.time() - start_time) * 1000)
-
-            # 提取内容和推理过程：思考能力按响应字段判定，不看模型名。
             choice = response.choices[0]
-            content = choice.message.content or ""
-            reasoning_content = getattr(choice.message, "reasoning_content", None)
-            if reasoning_content is None:
-                reasoning_content = getattr(choice, "reasoning_content", None)
-
-            # 提取Usage信息
-            usage = _parse_usage(getattr(response, "usage", None))
-
-            return LLMResponse(
-                content=content,
-                model=self.model,
-                usage=usage,
-                latency_ms=latency_ms,
-                reasoning_content=reasoning_content,
-            )
-
-        except LLMException:
-            raise  # 已经是统一异常，直接透传
-        except Exception as e:
-            raise self._map_error(e)
-
-    def invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
-    ) -> LLMToolResponse:
-        """工具调用(Function Calling)"""
-        if not self._client:
-            self._client = self.create_client()
-
-        start_time = time.time()
-        try:
-            response = self._client.chat.completions.create(
-                model=self.model, messages=messages, tools=tools, tool_choice=tool_choice, **kwargs
-            )
-
-            latency_ms = int((time.time() - start_time) * 1000)
-            message = response.choices[0].message
-
-            tool_calls = []
-
-            if message.tool_calls:
-                for tc in message.tool_calls:
-                    tool_calls.append(
-                        ToolCall(id=tc.id, name=tc.function.name, arguments=tc.function.arguments)
-                    )
-            usage = {}
-            if response.usage:
-                usage = _parse_usage(response.usage)
-
+            message = choice.message
+            # 思考能力按响应字段判定，不看模型名：消息级优先，缺失时看切片级。
             reasoning_content = getattr(message, "reasoning_content", None)
             if reasoning_content is None:
-                reasoning_content = getattr(response.choices[0], "reasoning_content", None)
-
-            return LLMToolResponse(
-                content=message.content,
-                tool_calls=tool_calls,
-                model=response.model,
-                usage=usage,
+                reasoning_content = getattr(choice, "reasoning_content", None)
+            return self._make_result(
+                content=getattr(message, "content", None),
+                tool_calls=self._parse_tool_calls(message),
+                model=getattr(response, "model", None),
+                usage=_parse_usage(getattr(response, "usage", None)),
                 latency_ms=latency_ms,
                 reasoning_content=reasoning_content,
-                finish_reason=getattr(response.choices[0], "finish_reason", None),
+                finish_reason=getattr(choice, "finish_reason", None),
             )
         except LLMException:
             raise  # 已经是统一异常，直接透传
         except Exception as e:
             raise self._map_error(e)
 
-    def stream_invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
+    def stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
     ) -> Iterable[LLMStreamChunk]:
-        """流式调用并支持工具调用（Function Calling）
+        """流式调用，tools 为非空列表时启用工具调用
 
         以 LLMStreamChunk 切片流式返回：
         - THINKING: 思考过程增量
         - CONTENT:  正文增量
-        - DONE:     一轮结束，result 为完整模型调用结果（LLMToolResponse）
+        - DONE:     一轮结束，result 为完整模型调用结果（LLMResponse）
 
         非 DONE 切片只承载增量正文与思考；tool_calls / usage / 累计 reasoning /
         finish_reason / latency_ms 全部在 DONE 的 result 里。
@@ -243,12 +242,7 @@ class OpenAIAdapter(BaseLLMAdapter):
         start_time = time.time()
         try:
             response = self._client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                tools=tools,
-                tool_choice=tool_choice,
-                stream=True,
-                **kwargs,
+                **self._request(messages, tools, tool_choice, stream=True, **kwargs)
             )
 
             content_parts: list[str] = []
@@ -306,7 +300,7 @@ class OpenAIAdapter(BaseLLMAdapter):
 
             yield LLMStreamChunk(
                 type=LLMStreamChunkType.DONE,
-                result=LLMToolResponse(
+                result=self._make_result(
                     content=content,
                     tool_calls=final_tool_calls,
                     model=response_model,

@@ -106,7 +106,7 @@ def test_baseline_assembly_writes_session_start_before_agent(monkeypatch, tmp_pa
     class _OneShot:
         model = "fake"
 
-        def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+        def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
             from helpers import stream_chunks
 
             yield from stream_chunks(text="ok", usage={"total_tokens": 1})

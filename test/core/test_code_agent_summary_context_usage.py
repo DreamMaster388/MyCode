@@ -52,7 +52,13 @@ class _SummaryLLM:
         self.conclude_usage = conclude_usage or _usage(50)
         self.summary_calls = 0
 
-    def invoke(self, messages, **kwargs):
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
+        if tools:
+            return LLMResponse(
+                content="conclude",
+                model=self.model,
+                usage=dict(self.conclude_usage),
+            )
         self.summary_calls += 1
         if self.summary_error is not None:
             raise self.summary_error
@@ -62,15 +68,8 @@ class _SummaryLLM:
             usage=dict(self.summary_usage),
         )
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         yield from _done(self.main_usage, tool_calls=self.main_tool_calls)
-
-    def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-        return LLMResponse(
-            content="concluded",
-            model=self.model,
-            usage=dict(self.conclude_usage),
-        )
 
 
 class _NoopTool(Tool):

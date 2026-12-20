@@ -131,12 +131,7 @@ class ContextSummarizer:
             latency_ms = int((time.monotonic() - started) * 1000)
             return None, None, f"{type(exc).__name__}: {exc}", latency_ms
 
-        raw_usage = getattr(response, "usage", None)
-        usage = {} if raw_usage is None else dict(raw_usage)
-        latency_ms = getattr(response, "latency_ms", None)
-        if latency_ms is None:
-            latency_ms = int((time.monotonic() - started) * 1000)
-        return getattr(response, "content", None), usage, None, latency_ms
+        return response.content, dict(response.usage), None, int(response.latency_ms or 0)
 
     @staticmethod
     def _compose_success(content) -> str:

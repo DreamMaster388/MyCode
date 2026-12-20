@@ -52,7 +52,7 @@ def _bad_arguments_llm() -> StreamLLM:
 class _ExplodingLLM:
     model = "fake-model"
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         raise RuntimeError("模型挂了")
 
 
