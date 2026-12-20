@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from helpers import make_agent, stream_chunks
 
+from agents.agent.event import AgentFinished
 from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.llm_response import LLMResponse, ToolCall
-from agents.core.streaming import StreamEventType
+from agents.observability.trace_recorder import TraceRecorder
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
 from agents.tools.response import ToolResponse
@@ -66,15 +67,29 @@ class _ScriptedLLM:
         )
 
 
-class _TraceRecorder:
+class _TraceLogger:
     def __init__(self):
         self.events = []
 
     def log_event(self, event, payload, step=None):
         self.events.append((event, payload, step))
 
+    def finalize(self):
+        pass
 
-def _agent(llm, max_steps=3, max_run_tokens=0, trace_logger=None):
+
+class _EventListener:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, event):
+        self.events.append(event)
+
+    def of(self, kind):
+        return [event for event in self.events if isinstance(event, kind)]
+
+
+def _agent(llm, max_steps=3, max_run_tokens=0, listeners=None):
     registry = ToolRegistry()
     registry.register_tool(_NoopTool())
     return make_agent(
@@ -82,7 +97,7 @@ def _agent(llm, max_steps=3, max_run_tokens=0, trace_logger=None):
         name="result-check",
         tool_runtime=ToolRuntime(registry),
         system_prompt="SYS",
-        trace_logger=trace_logger,
+        listeners=listeners,
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,
     )
@@ -95,9 +110,10 @@ def _tool_round(usage=None):
     )
 
 
-def _finish_event(events):
-    assert events[-1].type == StreamEventType.AGENT_FINISH
-    return events[-1]
+def _finished_event(events: list):
+    finishes = [event for event in events if isinstance(event, AgentFinished)]
+    assert len(finishes) == 1
+    return finishes[0]
 
 
 # ---------------------------------------------------------------- 结束路径 --
@@ -169,35 +185,34 @@ def test_run_status_is_str_enum_with_four_values():
 # ------------------------------------------------------- 结束处只构造一次 --
 
 
-def test_finish_event_carries_only_the_result_and_run_returns_same_object():
-    recorder = _TraceRecorder()
-    agent = _agent(_ScriptedLLM(rounds=[_done(_usage())]), trace_logger=recorder)
+def test_finished_event_carries_the_same_result_object_run_returns():
+    recorder = _EventListener()
+    agent = _agent(_ScriptedLLM(rounds=[_done(_usage())]), listeners=[recorder])
 
-    events = list(agent.stream_run("go"))
-    result = agent.run("go2")
+    result = agent.run("go")
 
-    finish = _finish_event(events)
-    assert set(finish.data) == {"result"}
-    assert isinstance(finish.data["result"], RunResult)
-    assert result is not finish.data["result"]
+    finish = _finished_event(recorder.events)
+    assert finish.result is result
     assert isinstance(result, RunResult)
+    assert finish.step == result.steps
+    assert finish.run_index == 1
 
 
 def test_session_end_payload_shape_and_values_come_from_result():
-    recorder = _TraceRecorder()
+    logger = _TraceLogger()
     agent = _agent(
         _ScriptedLLM(
             rounds=[_tool_round(_usage(100, 10, 4))],
             conclude_usage=_usage(200, 20, 6),
         ),
         max_steps=1,
-        trace_logger=recorder,
+        listeners=[TraceRecorder(logger)],
     )
 
-    events = list(agent.stream_run("go"))
-    result = _finish_event(events).data["result"]
+    result = agent.run("go")
 
-    session_end = [payload for event, payload, _ in recorder.events if event == "session_end"]
+    session_end = [payload for event, payload, _ in logger.events if event == "session_end"]
+
     assert len(session_end) == 1
     payload = session_end[0]
     assert set(payload) - {"run_index"} == {

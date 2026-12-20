@@ -13,6 +13,7 @@ from agents.context.history import HistoryManager
 from agents.core.app_config import Config
 from agents.core.llm_factory import build_llm
 from agents.observability.trace_logger import TraceLogger
+from agents.observability.trace_recorder import TraceRecorder
 from agents.security import AccessPolicy, SecurityState
 from agents.tools.builtin import (
     BashTool,
@@ -129,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         system_prompt=config.agent.prompt,
         context_builder=context_builder,
         tool_runtime=ToolRuntime(registry),
-        trace_logger=trace_logger,
+        listeners=[TraceRecorder(trace_logger)] if trace_logger else None,
         max_steps=config.agent.max_steps,
         max_run_tokens=config.agent.max_run_tokens,
     )

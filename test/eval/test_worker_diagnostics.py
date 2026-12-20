@@ -1,4 +1,4 @@
-"""worker 诊断计数（Seam B：公开运行事件 → WorkerDiagnostics）。"""
+"""worker 诊断计数（Seam C：运行事件 → WorkerDiagnostics 监听者）。"""
 
 from typing import Any
 
@@ -78,8 +78,8 @@ def _agent(llm, tools=()):
 
 def _collect(agent, text="go"):
     diag = WorkerDiagnostics()
-    for event in agent.stream_run(text):
-        diag.record(event)
+    agent.listeners.append(diag)
+    agent.run(text)
     return diag.to_dict()
 
 
@@ -183,9 +183,9 @@ def test_same_agent_two_runs_use_independent_components():
 def test_component_keeps_accumulating_across_events():
     diag = WorkerDiagnostics()
     agent = _agent(_ToolCallLLM(), [_OkTool()])
+    agent.listeners.append(diag)
 
     for _ in range(2):
-        for event in agent.stream_run("go"):
-            diag.record(event)
+        agent.run("go")
 
     assert diag.to_dict()["tool_calls"] == {"Echo": 2}

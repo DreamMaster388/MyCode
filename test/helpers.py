@@ -64,19 +64,19 @@ def make_agent(
     system_prompt: str | None = None,
     config: Config | None = None,
     context_builder: ContextBuilder | None = None,
-    trace_logger: Any = None,
+    listeners: list[Any] | None = None,
     history: HistoryManager | None = None,
     max_steps: int = 5,
     max_run_tokens: int = 0,
 ) -> CodeAgent:
-    """用注入装配构造一个 `CodeAgent`（缺省无 Trace、无工具）。"""
+    """用注入装配构造一个 `CodeAgent`（缺省无监听者、无工具）。"""
     builder = context_builder or make_context_builder(history=history, llm=llm, config=config)
     return CodeAgent(
         name=name,
         llm=llm,
         system_prompt=system_prompt,
         context_builder=builder,
-        trace_logger=trace_logger,
+        listeners=listeners,
         tool_runtime=tool_runtime,
         max_steps=max_steps,
         max_run_tokens=max_run_tokens,

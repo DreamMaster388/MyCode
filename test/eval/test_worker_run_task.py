@@ -7,10 +7,10 @@ import pytest
 from helpers import stream_chunks
 
 from agents.agent.code_agent import CodeAgent
+from agents.agent.event import AgentFinished, ToolCallFinished
 from agents.agent.run import RunResult, RunStatus, RunUsage
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_response import ToolCall
-from agents.core.streaming import StreamEvent, StreamEventType
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.response import ToolResponse, ToolStatus
 from agents.tools.result import ToolCallResult
@@ -45,28 +45,43 @@ class _StartFailedSandbox(_FakeSandbox):
 
 
 def _finish_event(tool_name, result, call_id="c1", step=1):
-    return StreamEvent.create(
-        StreamEventType.TOOL_CALL_FINISH,
-        "WorkerAgent",
+    return ToolCallFinished(
+        run_index=1,
+        step=step,
+        timestamp=0.0,
         tool_call_id=call_id,
         tool_name=tool_name,
         result=result,
-        step=step,
     )
 
 
 class _FakeAgent:
-    """只实现 run_task 依赖的公开事件入口。"""
+    """只实现 run_task 依赖的入口：装配监听者后产出事件，run 返回运行结果。"""
 
     def __init__(self, result: RunResult, events=()):
         self._result = result
         self._events = list(events)
         self.prompts = []
+        self.listeners = []
 
-    def stream_run(self, text, **kwargs):
+    def attach(self, listeners):
+        self.listeners = list(listeners or [])
+
+    def run(self, text):
         self.prompts.append(text)
-        yield from self._events
-        yield StreamEvent.create(StreamEventType.AGENT_FINISH, "WorkerAgent", result=self._result)
+        for event in self._events:
+            for listener in self.listeners:
+                listener(event)
+        for listener in self.listeners:
+            listener(
+                AgentFinished(
+                    run_index=1,
+                    step=self._result.steps,
+                    timestamp=0.0,
+                    result=self._result,
+                )
+            )
+        return self._result
 
 
 def _agent_result(
@@ -159,9 +174,10 @@ def test_run_task_returns_single_instance_result(monkeypatch):
         ],
     )
 
-    def fake_build_agent(config, sandbox):
+    def fake_build_agent(config, sandbox, listeners=None):
         captured["config"] = config
         captured["sandbox"] = sandbox
+        fake_agent.attach(listeners)
         return fake_agent
 
     monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
@@ -191,26 +207,23 @@ def test_run_task_returns_single_instance_result(monkeypatch):
     assert fake_agent.prompts == ["fix it"]
 
 
-def test_run_task_without_finish_event_fails_without_counts(monkeypatch):
-    class _NoFinishAgent:
-        def __init__(self):
-            self.prompts = []
+def test_run_task_agent_with_only_tool_events_leaves_counts_empty(monkeypatch):
+    fake_agent = _FakeAgent(
+        _agent_result(),
+        events=[_finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok"))],
+    )
 
-        def stream_run(self, text, **kwargs):
-            self.prompts.append(text)
-            yield _finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok"))
+    def fake_build_agent(config, sandbox, listeners=None):
+        fake_agent.attach(listeners)
+        return fake_agent
 
     monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
-    monkeypatch.setattr(
-        container_runner, "build_worker_agent", lambda config, sandbox: _NoFinishAgent()
-    )
+    monkeypatch.setattr(container_runner, "build_worker_agent", fake_build_agent)
 
     record = container_runner.run_task(_config(), _task())
 
-    assert record["status"] == "error"
-    assert "stream_run 未产出 AGENT_FINISH 结果" in record["error"]
-    assert "tool_calls" not in record["diagnostics"]
-    assert record["diagnostics"]["tools"] == ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
+    assert record["status"] == "ok"
+    assert record["diagnostics"]["tool_calls"] == {"Read": 1}
 
 
 def test_run_task_maps_events_through_worker_diagnostics(monkeypatch):
@@ -222,7 +235,7 @@ def test_run_task_maps_events_through_worker_diagnostics(monkeypatch):
             call_id="c2",
         ),
     ]
-    events[1].data["result"] = ToolCallResult.for_unknown_tool("Missing")
+    events[1] = _finish_event("Missing", ToolCallResult.for_unknown_tool("Missing"), call_id="c2")
     events.append(
         _finish_event(
             "Echo",
@@ -232,8 +245,12 @@ def test_run_task_maps_events_through_worker_diagnostics(monkeypatch):
     )
     fake_agent = _FakeAgent(_agent_result(), events=events)
 
+    def fake_build_agent(config, sandbox, listeners=None):
+        fake_agent.attach(listeners)
+        return fake_agent
+
     monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
-    monkeypatch.setattr(container_runner, "build_worker_agent", lambda config, sandbox: fake_agent)
+    monkeypatch.setattr(container_runner, "build_worker_agent", fake_build_agent)
 
     record = container_runner.run_task(_config(), _task())
 
@@ -285,7 +302,7 @@ def test_run_task_container_start_failure_keeps_early_diagnostics(monkeypatch):
 
 
 def test_run_task_exception_keeps_early_diagnostics(monkeypatch):
-    def boom(config, sandbox):
+    def boom(config, sandbox, listeners=None):
         raise RuntimeError("agent boom")
 
     monkeypatch.setattr(container_runner, "DockerSandbox", _FakeSandbox)
