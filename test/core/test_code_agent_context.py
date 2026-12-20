@@ -55,12 +55,9 @@ class _RecordingLLM:
             },
         )
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.requests.append(list(messages))
         yield from self._round_chunks()
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
 
     def invoke(self, *args, **kwargs):
         raise AssertionError("not used")
@@ -71,7 +68,7 @@ class _ConcludeLLM(_RecordingLLM):
         super().__init__()
         self.conclude_requests = []
 
-    def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.conclude_requests.append(list(messages))
         return LLMResponse(
             content="concluded",

@@ -134,12 +134,9 @@ def test_r2_supports_sdk_object_attribute_style():
 
 
 def test_r2_non_stream_calls_use_shared_parser():
-    for method, args in (
-        ("invoke", ()),
-        ("invoke_with_tools", ([],)),
-    ):
+    for tools in (None, [{"type": "function", "function": {"name": "Read", "parameters": {}}}]):
         adapter = _adapter(_completion(usage=_usage_obj()))
-        result = getattr(adapter, method)([{"role": "user", "content": "hi"}], *args)
+        result = adapter.invoke([{"role": "user", "content": "hi"}], tools=tools)
 
         assert result.usage["input_tokens"] == 100
         assert result.usage["output_tokens"] == 50
@@ -150,7 +147,7 @@ def test_r2_non_stream_calls_use_shared_parser():
 def test_r2_stream_invoke_with_tools_done_chunk_carries_new_fields():
     adapter = _adapter([_chunk("hi"), _chunk(usage=_usage_obj())])
 
-    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
+    chunks = list(adapter.stream([{"role": "user", "content": "hi"}]))
     done = chunks[-1]
 
     assert done.type == LLMStreamChunkType.DONE
@@ -225,7 +222,7 @@ def test_r8_total_tokens_falls_back_to_input_plus_output():
 def test_stream_invoke_with_tools_last_chunk_without_usage_yields_empty_usage():
     adapter = _adapter([_chunk("hi", usage=None), _chunk("done")])
 
-    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
+    chunks = list(adapter.stream([{"role": "user", "content": "hi"}]))
 
     assert chunks[-1].type == LLMStreamChunkType.DONE
     assert chunks[-1].result is not None

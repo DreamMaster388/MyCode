@@ -22,7 +22,7 @@ def _usage(prompt, completion, cache=0, available=True):
 
 
 class FakeLLM:
-    """一轮带工具调用把循环撑满，收尾走 invoke_with_tools。"""
+    """一轮带工具调用把循环撑满，收尾走带工具的 invoke。"""
 
     model = "fake-model"
 
@@ -31,20 +31,17 @@ class FakeLLM:
         self.conclude_usage = _usage(200, 20, 0)
         self.conclude_calls = 0
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         yield from stream_chunks(
             tool_calls=[ToolCall(id="c1", name="Bash", arguments=json.dumps({"command": "ls"}))],
             usage=dict(self.stream_usage),
             model=self.model,
         )
 
-    def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.conclude_calls += 1
-        return LLMResponse(content="收尾结论", model=self.model, usage=dict(self.conclude_usage))
-
-    def invoke(self, messages, **kwargs):
-        self.conclude_calls += 1
-        return LLMResponse(content="降级结论", model=self.model, usage=dict(self.conclude_usage))
+        text = "收尾结论" if tools else "降级结论"
+        return LLMResponse(content=text, model=self.model, usage=dict(self.conclude_usage))
 
 
 def _agent(max_steps=1):
@@ -75,10 +72,7 @@ def test_conclude_failure_does_not_flip_cache_marker():
     """主/降级收尾通道都失败（无真实调用）时，不应把缓存可用性翻成不可用。"""
 
     class FailingConcludeLLM(FakeLLM):
-        def invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
-            raise RuntimeError("boom")
-
-        def invoke(self, messages, **kwargs):
+        def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
             raise RuntimeError("boom")
 
     agent = _agent(max_steps=1)

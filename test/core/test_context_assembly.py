@@ -47,15 +47,12 @@ class _RecordingLLM:
             usage={"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
         )
 
-    def stream_invoke_with_tools(self, messages, tools, tool_choice="auto", **kwargs):
+    def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
         self.requests.append(list(messages))
         yield from self._round_chunks()
 
     def invoke(self, *args, **kwargs):
         raise AssertionError("summary not expected")
-
-    def invoke_with_tools(self, *args, **kwargs):
-        raise AssertionError("not used")
 
 
 class _SummaryLLM(_RecordingLLM):

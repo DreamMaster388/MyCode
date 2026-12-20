@@ -130,8 +130,8 @@ class CodeAgent:
                 request_messages = built.messages
                 tracker.begin_request(request_messages, built.labels, schemas)
                 _consume_summary(built.summary, step)
-                for chunk in self.llm.stream_invoke_with_tools(
-                    messages=request_messages, tools=schemas, tool_choice="auto", **kwargs
+                for chunk in self.llm.stream(
+                    messages=request_messages, tools=schemas or None, tool_choice="auto", **kwargs
                 ):
                     if chunk.type == LLMStreamChunkType.THINKING:
                         yield StreamEvent.create(
@@ -317,9 +317,9 @@ class CodeAgent:
 
         三层防线：
         1. 追加收尾指令（语义约束：告诉模型"为何收尾、收成什么样"）。
-        2. 主通道 invoke_with_tools(tool_choice="none")：仍带工具，但结构性禁止
+        2. 主通道 invoke(tools, tool_choice="none")：仍带工具，但结构性禁止
            本次产出 tool_calls，逼出纯文本。
-        3. 降级 invoke：无工具/不支持 none 时用普通调用（收尾指令仍在）。
+        3. 降级 invoke（不带工具）：不支持 none 时用无工具调用（收尾指令仍在）。
 
         绝不返回消息列表或原始调用段，最终兜底为确定性提示。
         收尾调用是真实花费：成功时把它的 usage 记入传入的 run_usage 与 tracker。
@@ -344,7 +344,7 @@ class CodeAgent:
         if schemas:
             tracker.begin_request(final_messages, labels, schemas)
             try:
-                resp = self.llm.invoke_with_tools(
+                resp = self.llm.invoke(
                     messages=final_messages, tools=schemas, tool_choice="none", **kwargs
                 )
                 text = (resp.content or "").strip()

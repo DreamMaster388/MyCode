@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from .exceptions import HelloAgentsException, LLMException
 from .llm_adapters import BaseLLMAdapter, OpenAIAdapter
 from .llm_error import RetryConfig
-from .llm_response import LLMResponse, LLMStreamChunk, LLMToolResponse
+from .llm_response import LLMResponse, LLMStreamChunk
 
 
 class HelloAgentsLLM:
@@ -64,95 +64,74 @@ class HelloAgentsLLM:
             api_key=self.api_key, base_url=self.base_url, timeout=self.time_out, model=self.model
         )
 
-    def _call_kwargs(self, kwargs: dict, tool_choice: str | dict | None = None) -> dict:
+    def _call_kwargs(self) -> dict:
         """合并一次调用的参数：温度取客户端默认，max_tokens 非空才下发，其余透传。"""
-        call_kwargs = {"temperature": kwargs.pop("temperature", self.temperature)}
-        if tool_choice is not None:
-            call_kwargs["tool_choice"] = tool_choice
+        call_kwargs = {"temperature": self.temperature}
         if self.max_tokens:
-            call_kwargs["max_tokens"] = kwargs.pop("max_tokens", self.max_tokens)
-        call_kwargs.update(kwargs)
+            call_kwargs["max_tokens"] = self.max_tokens
         return call_kwargs
 
-    def invoke(self, messages: list[dict[str, str]], **kwargs) -> LLMResponse:
+    def invoke(
+        self,
+        messages: list[dict[str, str]],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
+    ) -> LLMResponse:
         """
         非流式调用LLM，返回完整响应对象。
 
         Args:
             messages: 消息列表
+            tools: 工具 schema 列表；为 None 或空列表时不启用工具调用
+            tool_choice: 工具选择策略，仅在有工具时生效
             **kwargs: 其他参数（temperature, max_tokens等）
 
         Returns:
             LLMResponse: 包含内容、统计信息、推理过程（thinking model）的响应对象
-
-        Example:
-            response = llm.invoke([{"role": "user", "content": "你好"}])
-            print(response.content)  # 回复内容
-            print(response.usage)    # token使用量
-            print(response.latency_ms)  # 耗时
-            if response.reasoning_content:  # thinking model的推理过程
-                print(response.reasoning_content)
         """
 
         return self._retry_with_back_off(
-            self._adapter.invoke, messages, **self._call_kwargs(kwargs)
-        )
-
-    def invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
-    ) -> LLMToolResponse:
-        """
-        调用 LLM 并支持工具调用（Function Calling）
-
-        这是支持 OpenAI Function Calling 的核心方法，用于结构化工具调用。
-
-        Args:
-            messages: 消息列表，格式为 [{"role": "user", "content": "..."}]
-            tools: 工具 schema 列表，格式为 OpenAI Function Calling 规范
-            tool_choice: 工具选择策略
-                - "auto": 让模型自动决定是否调用工具（默认）
-                - "none": 强制不调用工具
-                - "required": 强制调用工具
-                - {"type": "function", "function": {"name": "tool_name"}}: 强制调用指定工具
-            **kwargs: 其他参数（temperature, max_tokens 等）
-
-        Returns:
-            统一的工具调用响应对象 (LLMToolResponse)
-
-        Raises:
-            HelloAgentsException: 当 LLM 调用失败时
-        """
-        return self._retry_with_back_off(
-            self._adapter.invoke_with_tools,
+            self._adapter.invoke,
             messages,
-            tools,
-            **self._call_kwargs(kwargs, tool_choice),
+            **self._tools_kwargs(tools, tool_choice, self._call_kwargs() | kwargs),
         )
 
-    def stream_invoke_with_tools(
-        self, messages: list[dict], tools: list[dict], tool_choice: str | dict = "auto", **kwargs
-    ) -> Iterator["LLMStreamChunk"]:
+    @staticmethod
+    def _tools_kwargs(tools: list[dict] | None, tool_choice: str | dict, call_kwargs: dict) -> dict:
+        """有工具时带上 tools 与 tool_choice，否则两者都不下发。"""
+        if tools:
+            call_kwargs["tools"] = tools
+            call_kwargs["tool_choice"] = tool_choice
+        return call_kwargs
+
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        **kwargs,
+    ) -> Iterator[LLMStreamChunk]:
         """
-        流式调用 LLM 并支持工具调用（Function Calling）
+        流式调用 LLM
 
         以 LLMStreamChunk 切片流式返回：
         - THINKING: 思考过程增量（text）
         - CONTENT:  正文增量（text）
-        - DONE:     一轮结束，result 为完整模型调用结果（LLMToolResponse）
+        - DONE:     一轮结束，result 为完整模型调用结果（LLMResponse）
 
         Args:
             messages: 消息列表
-            tools: 工具 schema 列表
-            tool_choice: 工具选择策略（"auto"/"none"/"required"/指定工具）
+            tools: 工具 schema 列表；为 None 或空列表时不启用工具调用
+            tool_choice: 工具选择策略，仅在有工具时生效
             **kwargs: 其他参数（temperature, max_tokens 等）
 
         Yields:
             LLMStreamChunk
 
         """
-        yield from self._adapter.stream_invoke_with_tools(
-            messages, tools, **self._call_kwargs(kwargs, tool_choice)
-        )
+        args = self._call_kwargs() | kwargs
+        yield from self._adapter.stream(messages, **self._tools_kwargs(tools, tool_choice, args))
 
     def _retry_with_back_off(self, fn, *args, **kwargs):
         cfg = self.retry_config

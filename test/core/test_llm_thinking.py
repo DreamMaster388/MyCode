@@ -39,7 +39,7 @@ def _completion(content="答案", reasoning=None):
 def test_stream_with_tools_collects_reasoning_for_plain_model_name():
     adapter = _adapter([_chunk(reasoning="先"), _chunk(reasoning="想", content="答案")])
 
-    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
+    chunks = list(adapter.stream([{"role": "user", "content": "hi"}]))
 
     thinking = [c for c in chunks if c.type == LLMStreamChunkType.THINKING]
     assert [c.text for c in thinking] == ["先", "想"]
@@ -53,7 +53,7 @@ def test_stream_with_tools_collects_reasoning_for_plain_model_name():
 def test_stream_without_reasoning_yields_no_thinking():
     adapter = _adapter([_chunk(content="答案")])
 
-    chunks = list(adapter.stream_invoke_with_tools([{"role": "user", "content": "hi"}], []))
+    chunks = list(adapter.stream([{"role": "user", "content": "hi"}]))
 
     assert not [c for c in chunks if c.type == LLMStreamChunkType.THINKING]
     assert chunks[-1].result is not None

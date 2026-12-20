@@ -442,9 +442,21 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 
 避免使用：脱敏（指代本归一规则时）。
 
+## 模型调用（invoke / stream）
+
+`HelloAgentsLLM`（以及适配器基类 `BaseLLMAdapter`）只有两个模型调用接口：`invoke()` 一次性返回一次非流式调用的完整结果 `LLMResponse`，`stream()` 返回 `LLMStreamChunk` 迭代器。两者都接受可选的 `tools`（`None` 或空列表表示不启用工具调用，请求里不带 `tools` 与 `tool_choice`）和 `tool_choice`（默认 `"auto"`），非空工具列表即按 OpenAI Function Calling 请求；不再区分「普通调用」与「带工具调用」两套接口。
+
+避免使用：普通调用、带工具调用（指代两套接口时）、invoke_with_tools、stream_invoke_with_tools。
+
+## 模型调用结果（LLMResponse）
+
+`LLMResponse`（`agents/core/llm_response.py`）：一次模型调用的完整结果，非流式、带工具调用、流式 `DONE` 三种路径共用同一份定义，字段固定为 `content`（SDK 无正文时归一为 `""`）、`model`（优先取响应里的模型名，缺失时回退客户端配置的模型）、`tool_calls`（没有工具调用时为 `[]`）、`usage`（没有 usage 时为 `{}`）、`latency_ms`、`reasoning_content`、`finish_reason`。不存在工具专用的响应类型，字段口径在适配器的统一解析里定死。
+
+避免使用：工具调用响应、LLMToolResponse、LLMToolResponse.content 为 None 的口径。
+
 ## 流式增量 / 完整结果
 
-流式模型调用一次返回一串 `LLMStreamChunk`：`THINKING` 与 `CONTENT` 切片是**流式增量**，只在 `text` 里携带本次增量正文或思考，`result` 为 `None`；`DONE` 切片是**完整结果**，`text` 为空，`result` 是 `LLMToolResponse`（正文、`tool_calls`、`model`、`usage`、`latency_ms`、`reasoning_content`、`finish_reason`）。结构化字段只在完整结果里，调用方不自行拼接累计正文或推理。
+流式模型调用一次返回一串 `LLMStreamChunk`：`THINKING` 与 `CONTENT` 切片是**流式增量**，只在 `text` 里携带本次增量正文或思考，`result` 为 `None`；`DONE` 切片是**完整结果**，`text` 为空，`result` 是 `LLMResponse`（正文、`tool_calls`、`model`、`usage`、`latency_ms`、`reasoning_content`、`finish_reason`）。结构化字段只在完整结果里，调用方不自行拼接累计正文或推理。
 
 避免使用：累计字段（指 DONE 的扁平拷贝）、chunk 快照。
 
