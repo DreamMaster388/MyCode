@@ -108,13 +108,13 @@
 
 ## 运行用量（RunUsage）
 
-`agents/agent/run.py` 的 `RunUsage`，一次 `stream_run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，对外作为 `RunResult.usage` 暴露，Trace 的 `session_end` 与 worker 结果都从它取值。
+`agents/agent/run.py` 的 `RunUsage`，一次 `run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，由 `run` 内部调度、不作为事件监听者，对外作为 `RunResult.usage` 暴露，Trace 的 `session_end` 与 worker 结果都从它取值。
 
 避免使用：用量统计（裸称，与 `ContextUsageTracker` 混淆）、token 计数。
 
 ## 运行结果（RunResult）
 
-`agents/agent/run.py` 的冻结 dataclass `RunResult`，一次运行结束后的完整结果：最终回答 `final_text`、结束原因 `status`（`RunStatus`，`str, Enum`，四值：`SUCCESS` / `ERROR` / `BUDGET` / `MAX_STEPS`，对应自然结束或未触上限、LLM 调用失败、token 预算耗尽、步数上限）、执行步数 `steps`、耗时 `duration_seconds`、运行用量 `usage`（本次 `RunUsage` 实例）与上下文用量归因 `context_usage`（归因器 `to_dict()` 的 dict）。`CodeAgent` 在运行结束处只构造一次：流式结束事件 `AGENT_FINISH` 的 `data` 只带 `result`，Trace 的 `session_end` 从它取字段拼现有 payload（`status` 按 `.value` 输出原字符串），`run()` 直接返回它，worker 也只从它取值。
+`agents/agent/run.py` 的冻结 dataclass `RunResult`，一次运行结束后的完整结果：最终回答 `final_text`、结束原因 `status`（`RunStatus`，`str, Enum`，四值：`SUCCESS` / `ERROR` / `BUDGET` / `MAX_STEPS`，对应自然结束或未触上限、LLM 调用失败、token 预算耗尽、步数上限）、执行步数 `steps`、耗时 `duration_seconds`、运行用量 `usage`（本次 `RunUsage` 实例）与上下文用量归因 `context_usage`（归因器 `to_dict()` 的 dict）。`CodeAgent` 在运行结束处只构造一次：以 `AgentFinished` 事件分发，事件只带 `result`，Trace 的 `session_end` 由 `TraceRecorder` 从该结果取字段拼出现有 payload（`status` 按 `.value` 输出原字符串），`run()` 直接返回该结果，worker 也只从它取值。
 
 避免使用：运行记录、会话元数据（指代本对象时）、结束状态（过泛）。
 
@@ -158,7 +158,7 @@
 
 按配置在构建 agent 时决定创建哪些组件：开关关闭就不实例化 pruner/summarizer、不注册工具、不接入对应流水线；运行期不再用 if 短路。装配入口是工厂函数，组件全部由调用方装配好后注入 `CodeAgent`。
 
-`CodeAgent` 本身不做任何装配：它只接收已装配好的 `context_builder`、`tool_runtime` 与可选 `trace_logger`，历史统一从 `context_builder.history` 取，不再持有 `Config`。装配顺序（`session_start` 事件、Recall 注册等）由调用方负责；`build_context_builder` 仍是上下文组件唯一工厂，Trace 由调用方按 `config.trace` 就地构造。
+`CodeAgent` 本身不做任何装配：它只接收已装配好的 `context_builder`、`tool_runtime` 与可选的 `listeners`（事件监听者列表），历史统一从 `context_builder.history` 取，不再持有 `Config`，也不再持有 `trace_logger`。装配顺序（`session_start` 事件、Trace 记录器、诊断消费者、Recall 注册等）由调用方负责；`build_context_builder` 仍是上下文组件唯一工厂，Trace 由调用方按 `config.trace` 就地构造 `TraceLogger` 并以 `TraceRecorder` 包装后放进 `listeners`。
 
 避免使用：功能开关（指代运行期分支时）、运行期开关。
 
@@ -174,7 +174,7 @@
 
 ## 工具运行时
 
-`ToolRuntime`（`agents/tools/runtime.py`）：持有已装配好的工具注册表，负责工具 schema 生成、参数 JSON 解析、注册表查找、参数类型转换、执行，以及产出工具调用结果；唯一调用入口 `run_tool_call(ToolCall)`，内部顺序固定，不拆公开的准备/执行两步，也不暴露注册入口（注册在调用方对注册表做）。`CodeAgent` 只注入它，负责调用时机、事件、Trace 与历史回写。
+`ToolRuntime`（`agents/tools/runtime.py`）：持有已装配好的工具注册表，负责工具 schema 生成、参数 JSON 解析、注册表查找、参数类型转换、执行，以及产出工具调用结果；唯一调用入口 `run_tool_call(ToolCall)`，内部顺序固定，不拆公开的准备/执行两步，也不暴露注册入口（注册在调用方对注册表做）。`CodeAgent` 只注入它，负责调用时机、事件分发与历史回写。
 
 避免使用：工具执行器、工具工厂、调用器。
 
@@ -186,7 +186,7 @@
 
 ## 工具调用结果
 
-`ToolCallResult`（`agents/tools/result.py`）：工具运行时发起一次工具调用后的完整结果，只有三个字段——状态、已渲染好的模型可见文本 `model_text`、失败原因。工具响应在构造时被压平进它：状态照抄，文本按既有前缀规则渲染，载荷（数据/统计/上下文）丢弃。历史消息、流式事件与 Trace 都取它的 `model_text`，worker 诊断取它的状态与失败原因。
+`ToolCallResult`（`agents/tools/result.py`）：工具运行时发起一次工具调用后的完整结果，只有三个字段——状态、已渲染好的模型可见文本 `model_text`、失败原因。工具响应在构造时被压平进它：状态照抄，文本按既有前缀规则渲染，载荷（数据/统计/上下文）丢弃。历史消息、`ToolCallFinished` 事件与 Trace 都取它的 `model_text`，worker 诊断取它的状态与失败原因。
 
 避免使用：工具结果（裸称）、调用结果（裸称，会与工具响应混淆）。
 
@@ -226,9 +226,27 @@ agent 处理代码的目录，作为 `AccessPolicy` 的工作区边界：沙箱�
 
 避免使用：权限路径（旧称）、授权路径、白名单目录、批准目录。
 
+## 运行事件（AgentEvent）
+
+`agents/agent/event.py` 里 7 个冻结 dataclass 之并：`LLMDelta`（流式增量，`kind` 为 `thinking` / `content` 加 `text`）、`LLMFinished`（带 `LLMResponse`，主循环与收尾共用）、`SummaryFinished`（带 `SummaryOutcome`）、`ToolCallStarted`（`tool_call_id`、`tool_name`、`args`）、`ToolCallFinished`（带 `ToolCallResult`）、`ErrorOccurred`（`message`）、`AgentFinished`（带 `RunResult`），每条显式带 `run_index`、`step`、`timestamp` 三个公共字段。事件只带结果对象，不携带 agent 名称，也不再是 `type` + `data` 字典；`AgentEvent` 只是标注用的 `Union` 类型别名，没有基类。
+
+避免使用：流式事件、StreamEvent、事件类型枚举。
+
+## 事件监听者（listener）
+
+`CodeAgent` 构造参数 `listeners` 里的可调用对象，签名 `(event: AgentEvent) -> None`；`emit` 逐个调用，任一监听者抛异常直接向上传播、运行失败。监听者负责自己的映射与状态，调用方负责装配（`listeners=[TraceRecorder(logger), WorkerDiagnostics()]`）；`RunUsage` 与 `ContextUsageTracker` 不是监听者，仍由 `run` 内部调度。
+
+避免使用：回调、hook、订阅者。
+
+## Trace 记录器（TraceRecorder）
+
+`agents/observability/trace_recorder.py` 的 `TraceRecorder`，持有 `TraceLogger` 的事件监听者，负责把 `AgentEvent` 映射成既有 trace event 名与 payload：`LLMFinished` → `model_output`、`SummaryFinished` → `summary`、`ToolCallStarted` → `tool_call`、`ToolCallFinished` → `tool_result`、`AgentFinished` → `session_end`；`LLMDelta` 与 `ErrorOccurred` 不写 trace。payload 字段与既有一致（含 `run_index`），收尾路径的 `model_output` 多一个 `reasoning_content=None`。
+
+避免使用：TraceLogger（指代本适配器时；`TraceLogger` 只是落盘器）。
+
 ## 思考
 
-模型返回的 `reasoning_content`，通过 `StreamEventType.THINKING` 流式事件暴露给调用方；不是 agent 的工具调用计划，也不是运行轨迹。
+模型返回的 `reasoning_content`，通过 `LLMDelta`（`kind="thinking"`）与 `LLMFinished`（`response.reasoning_content`）事件暴露给调用方；不是 agent 的工具调用计划，也不是运行轨迹。
 
 避免使用：推理过程、思维链。
 
@@ -312,7 +330,7 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 
 ## worker 诊断
 
-单实例生成结果里的 `diagnostics`：由 `WorkerDiagnostics`（`eval/worker_diagnostics.py`）消费 `CodeAgent.stream_run` 的公开事件逐条累计，按单次运行新建，只含四项调用计数（`tool_calls`、`bash_calls`、`unknown_tools`、`tool_errors`）；`context_flags`、`tools`、`cache_hit_available` 由 `run_task` 拼入。参数解析失败的调用不计入；不再统计测试运行次数与编辑文件集合。
+单实例生成结果里的 `diagnostics`：由 `WorkerDiagnostics`（`eval/worker_diagnostics.py`，作为事件监听者可调用）消费 `CodeAgent` 的运行事件逐条累计，按单次运行新建，只含四项调用计数（`tool_calls`、`bash_calls`、`unknown_tools`、`tool_errors`）；`context_flags`、`tools`、`cache_hit_available` 由 `run_task` 拼入。参数解析失败的调用不计入；不再统计测试运行次数与编辑文件集合。
 
 避免使用：性能分析数据、agent 指标。
 
@@ -393,6 +411,12 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 原浏览器交互入口（`agents/web/`、`main.py`、`agents/__main__.py` 等）已删除；当前只保留核心代码与 worker/eval 路径，后续功能按需加回。
 
 避免使用：web 模式、浏览器入口、Web 审批。
+
+## 流式事件（已废弃）
+
+`agents/core/streaming.py` 的 `StreamEvent`（`type` + `timestamp` + `agent_name` + `data` 字典）与 `StreamEventType` 枚举、`CodeAgent.stream_run` 生成器入口，以及 `CodeAgent` 的 `trace_logger` 参数与 `_log` 私有埋点；已删除，改为冻结事件对象与 `listeners` 分发，Trace 由 `TraceRecorder` 接管。
+
+避免使用：StreamEvent、StreamEventType、stream_run、AGENT_FINISH/TOOL_CALL_START/TOOL_CALL_FINISH/LLM_CHUNK/THINKING/ERROR 事件名。
 
 ## 行为基线
 
