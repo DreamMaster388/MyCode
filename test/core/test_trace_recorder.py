@@ -11,7 +11,8 @@ from agents.agent.event import (
     ToolCallFinished,
     ToolCallStarted,
 )
-from agents.agent.run import RunResult, RunStatus, RunUsage
+from agents.agent.run import ContextUsage, RunResult, RunStatus, TokenUsage
+from agents.context.attribution import InputAttribution
 from agents.context.summary import SummaryOutcome
 from agents.core.llm_response import LLMResponse, ToolCall
 from agents.core.message import Message
@@ -33,23 +34,19 @@ class _Logger:
 
 
 def _run_result(**overrides):
-    usage = RunUsage()
-    usage.record(
-        {
-            "input_tokens": 100,
-            "output_tokens": 30,
-            "total_tokens": 130,
-            "cache_hit_tokens": 4,
-            "cache_hit_available": True,
-        }
-    )
     values = {
         "final_text": "完成",
         "status": RunStatus.MAX_STEPS,
         "steps": 3,
         "duration_seconds": 1.5,
-        "usage": usage,
-        "context_usage": {},
+        "usage": TokenUsage(
+            input_tokens=100,
+            output_tokens=30,
+            total_tokens=130,
+            cached_tokens=4,
+            cache_hit_available=True,
+        ),
+        "context_usage": ContextUsage(categories={}, tools={}, summary_calls=0),
     }
     values.update(overrides)
     return RunResult(**values)
@@ -73,7 +70,16 @@ def test_llm_finished_maps_to_model_output_with_full_payload():
         reasoning_content="想一下",
     )
 
-    record(LLMFinished(run_index=2, step=4, timestamp=1.0, response=response))
+    record(
+        LLMFinished(
+            run_index=2,
+            step=4,
+            timestamp=1.0,
+            phase="main",
+            response=response,
+            attribution=InputAttribution(categories={}, tools={}),
+        )
+    )
 
     assert len(logger.events) == 1
     name, payload, step = logger.events[0]
@@ -91,7 +97,16 @@ def test_conclude_model_output_carries_reasoning_content_key_as_none():
     logger, record = _recorder()
     response = LLMResponse(content="收尾", model="m", usage={"prompt_tokens": 3})
 
-    record(LLMFinished(run_index=1, step=5, timestamp=1.0, response=response))
+    record(
+        LLMFinished(
+            run_index=1,
+            step=5,
+            timestamp=1.0,
+            phase="conclude",
+            response=response,
+            attribution=InputAttribution(categories={}, tools={}),
+        )
+    )
 
     payload = logger.events[0][1]
     assert payload["tool_calls"] == 0
@@ -103,7 +118,16 @@ def test_llm_finished_normalizes_missing_usage_to_empty_dict():
     logger, record = _recorder()
     response = LLMResponse(content="", model="m", usage={})
 
-    record(LLMFinished(run_index=1, step=1, timestamp=1.0, response=response))
+    record(
+        LLMFinished(
+            run_index=1,
+            step=1,
+            timestamp=1.0,
+            phase="main",
+            response=response,
+            attribution=InputAttribution(categories={}, tools={}),
+        )
+    )
 
     payload = logger.events[0][1]
     assert payload["usage"] == {}

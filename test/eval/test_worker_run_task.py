@@ -8,12 +8,12 @@ from helpers import stream_chunks
 
 from agents.agent.code_agent import CodeAgent
 from agents.agent.event import AgentFinished, ToolCallFinished
-from agents.agent.run import RunResult, RunStatus, RunUsage
+from agents.agent.run import ContextUsage, RunResult, RunStatus, TokenUsage
 from agents.core.app_config import Config, ConfigError
 from agents.core.llm_response import ToolCall
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.response import ToolResponse, ToolStatus
-from agents.tools.result import ToolCallResult
+from agents.tools.result import ToolCallFailure
 from eval import container_runner
 
 
@@ -84,6 +84,12 @@ class _FakeAgent:
         return self._result
 
 
+def _outcome(name, status, failure, count):
+    from agents.agent.run import ToolOutcome
+
+    return ToolOutcome(tool_name=name, status=status, failure=failure, count=count)
+
+
 def _agent_result(
     *,
     steps=3,
@@ -93,18 +99,16 @@ def _agent_result(
     cache_hit_available=True,
     duration_seconds=1.0,
     context_usage=None,
+    tool_outcomes=(),
     status=RunStatus.SUCCESS,
     final_text="done",
 ):
-    usage = RunUsage()
-    usage.record(
-        {
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "total_tokens": input_tokens + output_tokens,
-            "cache_hit_tokens": cached_tokens,
-            "cache_hit_available": cache_hit_available,
-        }
+    usage = TokenUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=input_tokens + output_tokens,
+        cached_tokens=cached_tokens,
+        cache_hit_available=cache_hit_available,
     )
     return RunResult(
         final_text=final_text,
@@ -113,7 +117,12 @@ def _agent_result(
         duration_seconds=duration_seconds,
         usage=usage,
         context_usage=context_usage
-        or {"categories": {"system": 1}, "tools": {}, "summary_calls": 0},
+        or ContextUsage(
+            categories={"system": 1},
+            tools={},
+            summary_calls=0,
+        ),
+        tool_outcomes=tuple(tool_outcomes),
     )
 
 
@@ -163,15 +172,15 @@ def test_run_task_returns_single_instance_result(monkeypatch):
             cached_tokens=0,
             cache_hit_available=True,
             duration_seconds=1.0,
-            context_usage={
-                "categories": {"system": 1},
-                "tools": {},
-                "summary_calls": 0,
-            },
+            context_usage=ContextUsage(
+                categories={"system": 1},
+                tools={},
+                summary_calls=0,
+            ),
+            tool_outcomes=[
+                _outcome("Read", ToolStatus.SUCCESS, None, 1),
+            ],
         ),
-        events=[
-            _finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok")),
-        ],
     )
 
     def fake_build_agent(config, sandbox, listeners=None):
@@ -207,10 +216,11 @@ def test_run_task_returns_single_instance_result(monkeypatch):
     assert fake_agent.prompts == ["fix it"]
 
 
-def test_run_task_agent_with_only_tool_events_leaves_counts_empty(monkeypatch):
+def test_run_task_agent_with_only_tool_outcomes_reports_counts(monkeypatch):
     fake_agent = _FakeAgent(
-        _agent_result(),
-        events=[_finish_event("Read", ToolCallResult(ToolStatus.SUCCESS, "ok"))],
+        _agent_result(
+            tool_outcomes=[_outcome("Read", ToolStatus.SUCCESS, None, 1)],
+        )
     )
 
     def fake_build_agent(config, sandbox, listeners=None):
@@ -226,24 +236,16 @@ def test_run_task_agent_with_only_tool_events_leaves_counts_empty(monkeypatch):
     assert record["diagnostics"]["tool_calls"] == {"Read": 1}
 
 
-def test_run_task_maps_events_through_worker_diagnostics(monkeypatch):
-    events = [
-        _finish_event("Bash", ToolCallResult(ToolStatus.SUCCESS, "ok"), call_id="c1"),
-        _finish_event(
-            "Missing",
-            ToolCallResult(ToolStatus.ERROR, "❌ 错误：未找到工具 'Missing'", None),
-            call_id="c2",
-        ),
-    ]
-    events[1] = _finish_event("Missing", ToolCallResult.for_unknown_tool("Missing"), call_id="c2")
-    events.append(
-        _finish_event(
-            "Echo",
-            ToolCallResult.for_invalid_arguments(ValueError("bad json")),
-            call_id="c3",
+def test_run_task_maps_outcomes_through_worker_diagnostics(monkeypatch):
+    fake_agent = _FakeAgent(
+        _agent_result(
+            tool_outcomes=[
+                _outcome("Bash", ToolStatus.SUCCESS, None, 1),
+                _outcome("Missing", ToolStatus.ERROR, ToolCallFailure.UNKNOWN_TOOL, 1),
+                _outcome("Echo", ToolStatus.ERROR, ToolCallFailure.INVALID_ARGUMENTS, 1),
+            ]
         )
     )
-    fake_agent = _FakeAgent(_agent_result(), events=events)
 
     def fake_build_agent(config, sandbox, listeners=None):
         fake_agent.attach(listeners)

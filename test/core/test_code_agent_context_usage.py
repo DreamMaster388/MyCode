@@ -79,14 +79,14 @@ def test_categories_accumulate_across_rounds_and_sum_to_input():
     result = agent.run("fix it")
     usage = result.context_usage
 
-    assert set(usage["categories"]) == CATEGORY_KEYS
-    assert sum(usage["categories"].values()) == 150
+    assert set(usage.categories) == CATEGORY_KEYS
+    assert sum(usage.categories.values()) == 150
     for key in ("system", "user", "assistant", "tool_result"):
-        assert usage["categories"][key] > 0
-    assert usage["categories"]["summary_message"] == 0
-    assert usage["categories"]["summary_call"] == 0
-    assert usage["categories"]["conclude_instruction"] == 0
-    assert usage["summary_calls"] == 0
+        assert usage.categories[key] > 0
+    assert usage.categories["summary_message"] == 0
+    assert usage.categories["summary_call"] == 0
+    assert usage.categories["conclude_instruction"] == 0
+    assert usage.summary_calls == 0
 
     assert result.usage.input_tokens == 150
     assert result.steps == 2
@@ -99,8 +99,8 @@ def test_missing_usage_leaves_all_categories_zero():
     result = agent.run("fix it")
     usage = result.context_usage
 
-    assert set(usage["categories"]) == CATEGORY_KEYS
-    assert sum(usage["categories"].values()) == 0
-    assert usage["tools"] == {}
-    assert usage["summary_calls"] == 0
+    assert set(usage.categories) == CATEGORY_KEYS
+    assert sum(usage.categories.values()) == 0
+    assert usage.tools == {}
+    assert usage.summary_calls == 0
     assert result.usage.input_tokens == 0

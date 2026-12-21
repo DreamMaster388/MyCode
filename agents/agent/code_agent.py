@@ -2,7 +2,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from ..context.usage_tracker import ContextUsageTracker
+from ..context.attribution import attribute_input
 from ..core.llm import HelloAgentsLLM
 from ..core.llm_response import LLMResponse, LLMStreamChunkType, ToolCall
 from ..core.message import Message
@@ -17,7 +17,8 @@ from .event import (
     ToolCallFinished,
     ToolCallStarted,
 )
-from .run import RunResult, RunStatus, RunUsage
+from .run import RunResult, RunStatus
+from .state import RunState
 
 DEFAULT_CODEC_SYSTEM_PROMPT = (
     "You are a coding assistant operating in the user's local working directory. "
@@ -66,12 +67,6 @@ class CodeAgent:
         self.max_run_tokens = max_run_tokens
         self._run_index = 0
 
-    # ------------- 事件分发 -------------
-    def emit(self, event: AgentEvent) -> None:
-        """按注册顺序把事件交给每个监听者；监听者异常直接向上传播。"""
-        for listener in self.listeners:
-            listener(event)
-
     # ------------- 主循环 -------------
     def run(self, input_text: str) -> RunResult:
         """运行 CodeAgent agentic 循环，运行事件逐个分发给监听者。"""
@@ -80,8 +75,12 @@ class CodeAgent:
         self._run_index += 1
         run_index = self._run_index
         session_started = datetime.now()
-        run_usage = RunUsage()
-        tracker = ContextUsageTracker()
+        state = RunState()
+        listeners = (state, *self.listeners)
+
+        def emit(event: AgentEvent) -> None:
+            for listener in listeners:
+                listener(event)
 
         schemas = self.tool_runtime.tool_schemas()
 
@@ -93,12 +92,10 @@ class CodeAgent:
         step = 0
 
         def _consume_summary(outcome, summary_step: int) -> None:
-            """消费构建结果里的摘要结果：记账并分发摘要事件。"""
+            """消费构建结果里的摘要结果：分发摘要事件。"""
             if outcome is None:
                 return
-            run_usage.record(outcome.usage)
-            tracker.record_summary_call(outcome.usage)
-            self.emit(
+            emit(
                 SummaryFinished(
                     run_index=run_index,
                     step=summary_step,
@@ -121,13 +118,12 @@ class CodeAgent:
             try:
                 built = self.context_builder.build(self.system_prompt)
                 request_messages = built.messages
-                tracker.begin_request(request_messages, built.labels, schemas)
                 _consume_summary(built.summary, step)
                 for chunk in self.llm.stream(
                     messages=request_messages, tools=schemas or None, tool_choice="auto"
                 ):
                     if chunk.type == LLMStreamChunkType.THINKING:
-                        self.emit(
+                        emit(
                             LLMDelta(
                                 run_index=run_index,
                                 step=step,
@@ -137,7 +133,7 @@ class CodeAgent:
                             )
                         )
                     elif chunk.type == LLMStreamChunkType.CONTENT:
-                        self.emit(
+                        emit(
                             LLMDelta(
                                 run_index=run_index,
                                 step=step,
@@ -155,10 +151,9 @@ class CodeAgent:
                             round_usage = result.usage or {}
                             response = result
             except Exception as e:
-                tracker.abort_request()
                 final_text = f"[出错] LLM 调用失败：{e}"
                 status = RunStatus.ERROR
-                self.emit(
+                emit(
                     ErrorOccurred(
                         run_index=run_index,
                         step=step,
@@ -168,19 +163,12 @@ class CodeAgent:
                 )
                 break
 
-            run_usage.record(round_usage)
-
             # 计量：模型成功返回后，用其精确输入 token 校准历史计量基线。
             # 此刻历史即本次请求回放的历史 + 当前用户输入（system 提示词不在历史中，
             # 因此 prompt_tokens 是略偏保守的上界）
             prompt_tokens = (round_usage or {}).get("prompt_tokens")
             if isinstance(prompt_tokens, int) and prompt_tokens > 0:
                 self.context_builder.record_prompt_tokens(built, prompt_tokens)
-                tracker.commit_request(prompt_tokens)
-            else:
-                tracker.commit_request(None)
-            for tool_call in final_calls:
-                tracker.count_tool_call(tool_call.name)
 
             if response is None:
                 response = LLMResponse(
@@ -191,12 +179,19 @@ class CodeAgent:
                     reasoning_content=reasoning_content,
                 )
 
-            self.emit(
+            attribution = attribute_input(
+                built,
+                schemas,
+                prompt_tokens if isinstance(prompt_tokens, int) and prompt_tokens > 0 else None,
+            )
+            emit(
                 LLMFinished(
                     run_index=run_index,
                     step=step,
                     timestamp=time.time(),
+                    phase="main",
                     response=response,
+                    attribution=attribution,
                 )
             )
 
@@ -215,7 +210,7 @@ class CodeAgent:
                 tool_call_id = tc.id
                 tool_name = tc.name
 
-                self.emit(
+                emit(
                     ToolCallStarted(
                         run_index=run_index,
                         step=step,
@@ -226,7 +221,7 @@ class CodeAgent:
                     )
                 )
                 result = self.tool_runtime.run_tool_call(tc)
-                self.emit(
+                emit(
                     ToolCallFinished(
                         run_index=run_index,
                         step=step,
@@ -245,34 +240,28 @@ class CodeAgent:
                 )
 
             # 5) token 预算检查（步数上限由 while 条件处理）
-            if self._budget_exhausted(run_usage.total_tokens):
-                final_text, conclude_built = self._conclude(
-                    schemas, step, run_index, run_usage, tracker
-                )
+            if self._budget_exhausted(state.total_tokens):
+                final_text, conclude_built = self._conclude(schemas, step, run_index, emit)
                 _consume_summary(conclude_built.summary, step + 1)
                 status = RunStatus.BUDGET
                 break
         else:
             # while 未 break，达到最大步数
-            final_text, conclude_built = self._conclude(
-                schemas, step, run_index, run_usage, tracker
-            )
+            final_text, conclude_built = self._conclude(schemas, step, run_index, emit)
             _consume_summary(conclude_built.summary, step + 1)
             status = RunStatus.MAX_STEPS
 
         # ------------ 运行结束 -------------
         # 保存到历史：final_text 是本次运行的最后一条消息（id 最后）
         self._record_llm_message({"role": "assistant", "content": final_text})
-        result = RunResult(
+        result = state.snapshot(
             final_text=final_text,
             status=status,
             steps=step,
             duration_seconds=(datetime.now() - session_started).total_seconds(),
-            usage=run_usage,
-            context_usage=tracker.to_dict(),
         )
 
-        self.emit(
+        emit(
             AgentFinished(
                 run_index=run_index,
                 step=result.steps,
@@ -295,8 +284,7 @@ class CodeAgent:
         schemas,
         step,
         run_index,
-        run_usage: RunUsage,
-        tracker: ContextUsageTracker,
+        emit: Callable[[AgentEvent], None],
     ) -> "tuple[str, ContextBuildResult]":
         """在预算耗尽或达到最大步数时，收敛为纯文本最终结论。
 
@@ -307,7 +295,7 @@ class CodeAgent:
         3. 降级 invoke（不带工具）：不支持 none 时用无工具调用（收尾指令仍在）。
 
         绝不返回消息列表或原始调用段，最终兜底为确定性提示。
-        收尾调用是真实花费：成功时把它的 usage 记入传入的 run_usage 与 tracker。
+        收尾调用是真实花费：成功时通过运行事件把用量与归因交给运行状态。
         返回 (文本, 本次构建结果)，调用方按原顺序消费构建结果里的摘要结果。
         """
         # 上下文仍由 builder 构建，收尾指令只是本次请求的临时尾巴（不入历史）
@@ -316,52 +304,48 @@ class CodeAgent:
             extra_messages=[{"role": "user", "content": self._CONCLUDE_INSTRUCTION}],
         )
         final_messages = built.messages
-        labels = built.labels
 
-        def _commit(resp) -> dict[str, Any]:
+        def _emit_finished(resp, sent_schemas) -> None:
             usage = resp.usage or {}
             prompt_tokens = usage.get("prompt_tokens")
-            tracker.commit_request(prompt_tokens if isinstance(prompt_tokens, int) else None)
-            run_usage.record(usage)
-            return usage
-
-        def _emit_finished(resp) -> None:
-            self.emit(
+            attribution = attribute_input(
+                built,
+                sent_schemas,
+                prompt_tokens if isinstance(prompt_tokens, int) and prompt_tokens > 0 else None,
+            )
+            emit(
                 LLMFinished(
                     run_index=run_index,
                     step=step + 1,
                     timestamp=time.time(),
+                    phase="conclude",
                     response=resp,
+                    attribution=attribution,
                 )
             )
 
         # 主通道：保留工具但强制 tool_choice="none"
         if schemas:
-            tracker.begin_request(final_messages, labels, schemas)
             try:
                 resp = self.llm.invoke(messages=final_messages, tools=schemas, tool_choice="none")
                 text = (resp.content or "").strip()
                 if text:
-                    _commit(resp)
-                    _emit_finished(resp)
+                    _emit_finished(resp, schemas)
                     return text, built
             except Exception:
                 pass
 
         # 降级：无工具/不支持 none 时用普通 invoke
-        tracker.begin_request(final_messages, labels, None)
         try:
             resp = self.llm.invoke(final_messages)
             text = (resp.content or "").strip()
             if text:
-                _commit(resp)
-                _emit_finished(resp)
+                _emit_finished(resp, None)
                 return text, built
         except Exception:
             pass
 
         # 确定性兜底（主/降级通道都失败，没有真实调用，不产生 usage）
-        tracker.abort_request()
         fallback = f"[已达到最大步数 max_steps={self.max_steps}，请告诉我是否继续。]"
         return fallback, built
 
