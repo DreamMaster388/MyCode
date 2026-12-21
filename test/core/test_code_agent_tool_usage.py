@@ -9,7 +9,6 @@ from __future__ import annotations
 from helpers import StreamLLM, make_agent, stream_chunks
 
 from agents.agent.code_agent import CodeAgent
-from agents.context.usage_tracker import ContextUsageTracker
 from agents.core.llm_response import ToolCall
 from agents.tools.base import Tool
 from agents.tools.registry import ToolRegistry
@@ -67,13 +66,13 @@ def test_tool_area_aggregates_args_and_result_by_name():
 
     usage = agent.run("fix it").context_usage
 
-    assert usage["tools"]["Noop"]["calls"] == 1
-    assert usage["tools"]["Noop"]["input_tokens"] > 0
-    assert usage["tools"]["Noop"]["input_tokens"] <= (
-        usage["categories"]["assistant"] + usage["categories"]["tool_result"]
+    assert usage.tools["Noop"].calls == 1
+    assert usage.tools["Noop"].input_tokens > 0
+    assert usage.tools["Noop"].input_tokens <= (
+        usage.categories["assistant"] + usage.categories["tool_result"]
     )
-    assert usage["categories"]["tool_schema"] > 0
-    assert "tool_schema" not in usage["tools"]
+    assert usage.categories["tool_schema"] > 0
+    assert "tool_schema" not in usage.tools
 
 
 def test_unknown_tool_and_argument_error_still_count():
@@ -93,16 +92,16 @@ def test_unknown_tool_and_argument_error_still_count():
 
     usage = agent.run("fix it").context_usage
 
-    assert usage["tools"]["Noop"]["calls"] == 1
-    assert usage["tools"]["Ghost"]["calls"] == 1
-    assert usage["tools"]["Noop"]["input_tokens"] > 0
-    assert usage["tools"]["Ghost"]["input_tokens"] > 0
+    assert usage.tools["Noop"].calls == 1
+    assert usage.tools["Ghost"].calls == 1
+    assert usage.tools["Noop"].input_tokens > 0
+    assert usage.tools["Ghost"].input_tokens > 0
 
 
 def test_tool_tokens_accumulate_when_context_is_resent():
     def _tokens(rounds):
         agent = _agent(StreamLLM(rounds))
-        return agent.run("fix it").context_usage["tools"]["Noop"]["input_tokens"]
+        return agent.run("fix it").context_usage.tools["Noop"].input_tokens
 
     one_call = _tokens(
         [
@@ -119,67 +118,3 @@ def test_tool_tokens_accumulate_when_context_is_resent():
     )
 
     assert two_calls > one_call
-
-
-def _tracker_usage(messages, labels, prompt_tokens=10000):
-    tracker = ContextUsageTracker()
-    tracker.begin_request(messages, labels)
-    tracker.commit_request(prompt_tokens)
-    return tracker.to_dict()
-
-
-def test_multi_tool_call_split_follows_arguments_length():
-    usage = _tracker_usage(
-        [
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "c1",
-                        "type": "function",
-                        "function": {"name": "Bash", "arguments": "{}"},
-                    },
-                    {
-                        "id": "c2",
-                        "type": "function",
-                        "function": {"name": "Read", "arguments": "x" * 212},
-                    },
-                ],
-            }
-        ],
-        ["assistant"],
-    )
-
-    bash = usage["tools"]["Bash"]["input_tokens"]
-    read = usage["tools"]["Read"]["input_tokens"]
-    assert bash > 0
-    # arguments 长度比 2:212；按整段 call JSON 分摊时只有约 1:4
-    assert read > 50 * bash
-    assert bash + read <= usage["categories"]["assistant"]
-
-
-def test_tool_result_tokens_map_to_originating_tool():
-    def _tokens(with_result):
-        messages = [
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "c1",
-                        "type": "function",
-                        "function": {"name": "Noop", "arguments": "{}"},
-                    }
-                ],
-            }
-        ]
-        labels = ["assistant"]
-        if with_result:
-            messages.append({"role": "tool", "tool_call_id": "c1", "content": "x" * 500})
-            labels.append("tool_result")
-        usage = _tracker_usage(messages, labels)
-        assert "unknown" not in usage["tools"]
-        return usage["tools"]["Noop"]["input_tokens"]
-
-    assert _tokens(True) > _tokens(False) + 100

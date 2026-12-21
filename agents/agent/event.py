@@ -10,12 +10,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ..context.attribution import InputAttribution
 from ..context.summary import SummaryOutcome
 from ..core.llm_response import LLMResponse
 from ..tools.result import ToolCallResult
 from .run import RunResult
 
 DeltaKind = Literal["thinking", "content"]
+LLMPhase = Literal["main", "conclude"]
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,9 @@ class LLMFinished:
     run_index: int
     step: int
     timestamp: float
+    phase: LLMPhase
     response: LLMResponse
+    attribution: InputAttribution
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,7 @@ __all__ = [
     "ErrorOccurred",
     "LLMDelta",
     "LLMFinished",
+    "LLMPhase",
     "SummaryFinished",
     "ToolCallFinished",
     "ToolCallStarted",

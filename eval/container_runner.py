@@ -22,8 +22,8 @@ from agents.tools.runtime import ToolRuntime
 from .container_tools import CONTAINER_TOOL_NAMES, build_container_tools
 from .docker_sandbox import DockerSandbox
 from .swebench_io import eval_activation_prefix
-from .usage_summary import empty_context_usage
-from .worker_diagnostics import WorkerDiagnostics
+from .usage_summary import empty_context_usage, serialize_context_usage
+from .worker_diagnostics import build_diagnostics
 
 # 计价单价（元/百万 token，写死，不做配置化）：未命中输入 2、缓存命中 0.04、输出 8。
 PRICE_INPUT_MISS_PER_M = 2.0
@@ -178,8 +178,7 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
             return base
 
         t0 = time.time()
-        diagnostics = WorkerDiagnostics()
-        agent = build_worker_agent(config, sandbox, listeners=[diagnostics])
+        agent = build_worker_agent(config, sandbox)
         result = agent.run(problem)
         patch_res = sandbox.model_patch(exclude_paths=test_exclude_paths(task))
         patch = patch_res.out if patch_res.ok else ""
@@ -188,7 +187,7 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
                 f"patch extraction failed: {(patch_res.err or patch_res.out).strip()[:500]}"
             )
 
-        diag = diagnostics.to_dict()
+        diag = build_diagnostics(result)
         diag["context_flags"] = _worker_context_flags(config)
         diag["tools"] = _enabled_container_tools(config)
         diag["cache_hit_available"] = bool(result.usage.cache_hit_available)
@@ -205,7 +204,7 @@ def run_task(config: Config, task: dict[str, Any]) -> dict[str, Any]:
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "cached_tokens": cached_tokens,
-                "context_usage": result.context_usage,
+                "context_usage": serialize_context_usage(result.context_usage),
                 "llm_requests": int(result.steps or 0),
                 "total_cost": round(estimate_cost(input_tokens, output_tokens, cached_tokens), 6),
                 "duration_seconds": round(time.time() - t0, 3),

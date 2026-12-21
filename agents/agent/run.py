@@ -1,14 +1,15 @@
-"""运行用量与运行结果。
+"""运行结果纯数据类型：用量、上下文用量、工具结果与结束原因。
 
-运行级状态与结果：每次 run 新建 RunUsage，按调用顺序登记主循环、摘要、收尾的调用 usage；
-运行结束时构造一次 RunResult 作为对外结果。
+只承载数据，不提供累加方法；运行期的累计由 `RunState` 负责，运行结束由它快照出 `RunResult`。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+from ..tools.response import ToolStatus
+from ..tools.result import ToolCallFailure
 
 
 class RunStatus(str, Enum):
@@ -21,6 +22,44 @@ class RunStatus(str, Enum):
 
 
 @dataclass(frozen=True)
+class TokenUsage:
+    """一次运行的模型用量纯数据（五项指标）。"""
+
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cached_tokens: int
+    cache_hit_available: bool
+
+
+@dataclass(frozen=True)
+class ToolUsage:
+    """按工具名汇总的输入 token 与调用次数。"""
+
+    input_tokens: int
+    calls: int
+
+
+@dataclass(frozen=True)
+class ContextUsage:
+    """一次运行的输入 token 分布与摘要次数。"""
+
+    categories: dict[str, int]
+    tools: dict[str, ToolUsage]
+    summary_calls: int
+
+
+@dataclass(frozen=True)
+class ToolOutcome:
+    """同一 (工具名, 执行状态, 失败原因) 工具调用结果的聚合计数。"""
+
+    tool_name: str
+    status: ToolStatus
+    failure: ToolCallFailure | None
+    count: int
+
+
+@dataclass(frozen=True)
 class RunResult:
     """一次运行结束后的完整结果。"""
 
@@ -28,60 +67,16 @@ class RunResult:
     status: RunStatus
     steps: int
     duration_seconds: float
-    usage: RunUsage
-    context_usage: dict[str, Any]
+    usage: TokenUsage
+    context_usage: ContextUsage
+    tool_outcomes: tuple[ToolOutcome, ...] = ()
 
 
-class RunUsage:
-    """一次 run 的用量累计。
-
-    ``record(None)`` 表示没有发生真实调用（整条跳过）；
-    ``record({})`` 表示调用发生了但供应商没回 usage（token 记 0，缓存可用性置否）。
-    """
-
-    def __init__(self) -> None:
-        self._input_tokens = 0
-        self._output_tokens = 0
-        self._total_tokens = 0
-        self._cached_tokens = 0
-        self._cache_available = True
-        self._usage_rounds = 0
-
-    def record(self, usage: dict[str, Any] | None) -> None:
-        """把一次模型调用的 usage 计入本次 run。"""
-        if usage is None:
-            return
-        if not usage:
-            self._cache_available = False
-            return
-        self._usage_rounds += 1
-        self._total_tokens += usage.get("total_tokens", 0) or 0
-        self._input_tokens += usage.get("input_tokens", 0) or 0
-        self._output_tokens += usage.get("output_tokens", 0) or 0
-        self._cached_tokens += usage.get("cache_hit_tokens", 0) or 0
-        if not usage.get("cache_hit_available", False):
-            self._cache_available = False
-
-    @property
-    def input_tokens(self) -> int:
-        return self._input_tokens
-
-    @property
-    def output_tokens(self) -> int:
-        return self._output_tokens
-
-    @property
-    def total_tokens(self) -> int:
-        return self._total_tokens
-
-    @property
-    def cached_tokens(self) -> int:
-        return self._cached_tokens
-
-    @property
-    def cache_hit_available(self) -> bool:
-        """没有任何一轮带 usage，或某一轮缺缓存字段，都视为不可用。"""
-        return bool(self._cache_available and self._usage_rounds > 0)
-
-
-__all__ = ["RunResult", "RunStatus", "RunUsage"]
+__all__ = [
+    "ContextUsage",
+    "RunResult",
+    "RunStatus",
+    "TokenUsage",
+    "ToolOutcome",
+    "ToolUsage",
+]

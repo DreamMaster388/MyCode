@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from agents.agent.run import RunResult, RunStatus, RunUsage
+from agents.agent.run import ContextUsage, RunResult, RunStatus, TokenUsage
 from agents.core.app_config import Config
 from eval import container_runner
 
@@ -31,8 +31,14 @@ class _FakeAgent:
             status=RunStatus.SUCCESS,
             steps=0,
             duration_seconds=0.0,
-            usage=RunUsage(),
-            context_usage={"categories": {}, "tools": {}, "summary_calls": 0},
+            usage=TokenUsage(
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                cached_tokens=0,
+                cache_hit_available=False,
+            ),
+            context_usage=ContextUsage(categories={}, tools={}, summary_calls=0),
         )
 
     def run(self, text):

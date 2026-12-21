@@ -1,53 +1,42 @@
-"""worker 诊断统计：从运行事件累计单次运行的工具调用计数。
+"""worker 诊断统计：从运行结果推导单次运行的工具调用计数。
 
-按单次运行新建，逐事件消费，不持有 Agent 引用；作为事件监听者装配进 `CodeAgent`。
+纯函数，不注册事件监听者；消费 `RunResult.tool_outcomes`，
+参数解析失败跳过，其余按工具名累计并判定未知工具与工具错误。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from agents.agent.event import AgentEvent, ToolCallFinished
+from agents.agent.run import RunResult
 from agents.tools.response import ToolStatus
-from agents.tools.result import ToolCallFailure, ToolCallResult
+from agents.tools.result import ToolCallFailure
 
 
-class WorkerDiagnostics:
-    """单次运行的诊断计数。
-
-    只消费工具调用完成事件：参数解析失败整条跳过，其余按工具名累计，
-    并从结构化调用结果的状态与失败原因判定未知工具与工具错误。
-    """
-
-    def __init__(self) -> None:
-        self._tool_calls: dict[str, int] = {}
-        self._bash_calls = 0
-        self._unknown_tools = 0
-        self._tool_errors = 0
-
-    def __call__(self, event: AgentEvent) -> None:
-        """作为事件监听者消费一个运行事件。"""
-        if not isinstance(event, ToolCallFinished):
-            return
-        result: ToolCallResult = event.result
-        if result.failure is ToolCallFailure.INVALID_ARGUMENTS:
-            return
-        key = (event.tool_name or "").strip()
-        self._tool_calls[key] = self._tool_calls.get(key, 0) + 1
-        if key.lower() == "bash":
-            self._bash_calls += 1
-        if result.failure is ToolCallFailure.UNKNOWN_TOOL:
-            self._unknown_tools += 1
-        if result.status is ToolStatus.ERROR:
-            self._tool_errors += 1
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "tool_calls": dict(self._tool_calls),
-            "bash_calls": self._bash_calls,
-            "unknown_tools": self._unknown_tools,
-            "tool_errors": self._tool_errors,
-        }
+def build_diagnostics(result: RunResult) -> dict[str, Any]:
+    """从运行结果的工具结果元组产出四项诊断计数。"""
+    tool_calls: dict[str, int] = {}
+    bash_calls = 0
+    unknown_tools = 0
+    tool_errors = 0
+    for outcome in result.tool_outcomes:
+        if outcome.failure is ToolCallFailure.INVALID_ARGUMENTS:
+            continue
+        name = (outcome.tool_name or "").strip()
+        count = outcome.count
+        tool_calls[name] = tool_calls.get(name, 0) + count
+        if name.lower() == "bash":
+            bash_calls += count
+        if outcome.failure is ToolCallFailure.UNKNOWN_TOOL:
+            unknown_tools += count
+        if outcome.status is ToolStatus.ERROR:
+            tool_errors += count
+    return {
+        "tool_calls": tool_calls,
+        "bash_calls": bash_calls,
+        "unknown_tools": unknown_tools,
+        "tool_errors": tool_errors,
+    }
 
 
-__all__ = ["WorkerDiagnostics"]
+__all__ = ["build_diagnostics"]

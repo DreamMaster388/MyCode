@@ -1,15 +1,20 @@
-"""worker 诊断计数（Seam C：运行事件 → WorkerDiagnostics 监听者）。"""
+"""worker 诊断与上下文用量上报：纯函数从 RunResult 推导固定结构。"""
+
+from __future__ import annotations
 
 from typing import Any
 
 from helpers import make_agent, stream_chunks
 
-from agents.core.llm_response import ToolCall
+from agents.agent.run import ContextUsage, RunResult, RunStatus, TokenUsage, ToolOutcome, ToolUsage
+from agents.core.llm_response import LLMResponse, ToolCall
 from agents.tools.base import Tool, ToolParameter
 from agents.tools.registry import ToolRegistry
-from agents.tools.response import ToolResponse
+from agents.tools.response import ToolResponse, ToolStatus
+from agents.tools.result import ToolCallFailure
 from agents.tools.runtime import ToolRuntime
-from eval.worker_diagnostics import WorkerDiagnostics
+from eval.usage_summary import serialize_context_usage
+from eval.worker_diagnostics import build_diagnostics
 
 
 class _OkTool(Tool):
@@ -49,19 +54,23 @@ class _ToolCallLLM:
     model = "fake-model"
 
     def __init__(self, tool_name="Echo", arguments="{}"):
-        self._calls = 0
         self._tool_name = tool_name
         self._arguments = arguments
 
     def stream(self, messages, tools=None, tool_choice="auto", **kwargs):
-        index = self._calls
-        self._calls += 1
-        if index % 2 == 0:
-            yield from stream_chunks(
-                tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)]
-            )
-        else:
-            yield from stream_chunks(text="完成")
+        yield from stream_chunks(
+            tool_calls=[ToolCall(id="c1", name=self._tool_name, arguments=self._arguments)],
+            usage={
+                "input_tokens": 10,
+                "output_tokens": 1,
+                "total_tokens": 11,
+                "cache_hit_tokens": 0,
+                "cache_hit_available": True,
+            },
+        )
+
+    def invoke(self, messages, tools=None, tool_choice="auto", **kwargs):
+        return LLMResponse(content="done", model=self.model, usage={})
 
 
 def _agent(llm, tools=()):
@@ -72,15 +81,32 @@ def _agent(llm, tools=()):
         llm,
         name="worker-check",
         tool_runtime=ToolRuntime(registry),
-        max_steps=2,
+        max_steps=1,
+    )
+
+
+def _outcome(name, status, failure, count):
+    return ToolOutcome(tool_name=name, status=status, failure=failure, count=count)
+
+
+def _result(*outcomes):
+    return RunResult(
+        final_text="done",
+        status=RunStatus.SUCCESS,
+        steps=1,
+        duration_seconds=0.1,
+        usage=TokenUsage(0, 0, 0, 0, False),
+        context_usage=ContextUsage(categories={}, tools={}, summary_calls=0),
+        tool_outcomes=tuple(outcomes),
     )
 
 
 def _collect(agent, text="go"):
-    diag = WorkerDiagnostics()
-    agent.listeners.append(diag)
-    agent.run(text)
-    return diag.to_dict()
+    result = agent.run(text)
+    return build_diagnostics(result)
+
+
+# ------------------------------------------------------- 纯函数（事件 → 结果） --
 
 
 def test_successful_call_counts_as_tool_call_only():
@@ -170,7 +196,7 @@ def test_registry_not_found_response_is_not_an_unknown_tool():
     assert diag["tool_errors"] == 1
 
 
-def test_same_agent_two_runs_use_independent_components():
+def test_same_agent_two_runs_use_independent_results():
     agent = _agent(_ToolCallLLM(), [_OkTool()])
 
     first = _collect(agent)
@@ -180,12 +206,48 @@ def test_same_agent_two_runs_use_independent_components():
     assert second["tool_calls"] == {"Echo": 1}
 
 
-def test_component_keeps_accumulating_across_events():
-    diag = WorkerDiagnostics()
-    agent = _agent(_ToolCallLLM(), [_OkTool()])
-    agent.listeners.append(diag)
+def test_build_diagnostics_strips_names_skips_invalid_and_keeps_order():
+    result = _result(
+        _outcome("  Bash  ", ToolStatus.SUCCESS, None, 2),
+        _outcome("Echo", ToolStatus.ERROR, ToolCallFailure.INVALID_ARGUMENTS, 3),
+        _outcome("Missing", ToolStatus.ERROR, ToolCallFailure.UNKNOWN_TOOL, 1),
+        _outcome("Bash", ToolStatus.SUCCESS, None, 1),
+    )
 
-    for _ in range(2):
-        agent.run("go")
+    diag = build_diagnostics(result)
 
-    assert diag.to_dict()["tool_calls"] == {"Echo": 2}
+    assert diag["tool_calls"] == {"Bash": 3, "Missing": 1}
+    assert list(diag["tool_calls"]) == ["Bash", "Missing"]
+    assert diag["bash_calls"] == 3
+    assert diag["unknown_tools"] == 1
+    assert diag["tool_errors"] == 1
+
+
+def test_build_diagnostics_empty_result_is_all_zero():
+    assert build_diagnostics(_result()) == {
+        "tool_calls": {},
+        "bash_calls": 0,
+        "unknown_tools": 0,
+        "tool_errors": 0,
+    }
+
+
+def test_serialize_context_usage_matches_report_shape():
+    usage = ContextUsage(
+        categories={"system": 3, "user": 7},
+        tools={"Read": ToolUsage(input_tokens=5, calls=2)},
+        summary_calls=1,
+    )
+
+    assert serialize_context_usage(usage) == {
+        "categories": {"system": 3, "user": 7},
+        "tools": {"Read": {"input_tokens": 5, "calls": 2}},
+        "summary_calls": 1,
+    }
+
+
+def test_worker_diagnostics_skips_invalid_arguments_in_real_run():
+    result = _agent(_ToolCallLLM("Echo", "{bad"), [_OkTool()]).run("go")
+
+    assert build_diagnostics(result)["tool_calls"] == {}
+    assert len(result.tool_outcomes) == 1

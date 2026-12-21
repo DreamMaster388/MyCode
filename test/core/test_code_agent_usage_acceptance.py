@@ -235,4 +235,4 @@ def test_second_run_context_usage_is_independent_of_first():
     _run(agent)
     second = _run(agent)
 
-    assert sum(second.context_usage["categories"].values()) == 50
+    assert sum(second.context_usage.categories.values()) == 50

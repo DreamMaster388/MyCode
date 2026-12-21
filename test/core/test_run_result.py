@@ -5,7 +5,7 @@ from __future__ import annotations
 from helpers import make_agent, stream_chunks
 
 from agents.agent.event import AgentFinished
-from agents.agent.run import RunResult, RunStatus, RunUsage
+from agents.agent.run import RunResult, RunStatus, TokenUsage
 from agents.core.llm_response import LLMResponse, ToolCall
 from agents.observability.trace_recorder import TraceRecorder
 from agents.tools.base import Tool
@@ -241,14 +241,14 @@ def test_result_carries_usage_context_usage_steps_and_duration():
 
     result = agent.run("go")
 
-    assert isinstance(result.usage, RunUsage)
+    assert isinstance(result.usage, TokenUsage)
     assert result.usage.input_tokens == 150
     assert result.usage.output_tokens == 15
     assert result.usage.total_tokens == 165
     assert result.steps == 2
     assert result.duration_seconds >= 0
-    assert sum(result.context_usage["categories"].values()) == 150
-    assert result.context_usage["summary_calls"] == 0
+    assert sum(result.context_usage.categories.values()) == 150
+    assert result.context_usage.summary_calls == 0
 
 
 def test_run_result_is_frozen():
@@ -283,5 +283,5 @@ def test_two_consecutive_runs_have_independent_results():
     assert second.usage.input_tokens == 7
     assert second.usage.total_tokens == 10
     assert first.context_usage is not second.context_usage
-    assert sum(first.context_usage["categories"].values()) == 100
-    assert sum(second.context_usage["categories"].values()) == 7
+    assert sum(first.context_usage.categories.values()) == 100
+    assert sum(second.context_usage.categories.values()) == 7
