@@ -104,25 +104,43 @@
 
 供应商在一次真实模型调用里返回的用量字典（适配器解析后的 `input_tokens`、`output_tokens`、`total_tokens`、`cache_hit_tokens`、`cache_hit_available`）。空 dict 表示调用发生了但供应商没回 usage；`None` 表示没有发生真实调用。
 
-避免使用：usage（裸称，会与运行用量、上下文用量归因混淆）。
+避免使用：usage（裸称，会与运行状态、上下文用量混淆）。
 
-## 运行用量（RunUsage）
+## 运行状态（RunState）
 
-`agents/agent/run.py` 的 `RunUsage`，一次 `run` 的全部模型调用用量记账：累计输入/输出/总 token、缓存命中数量与可用性；主循环、摘要、收尾调用都通过 `record(usage)` 记入。它是运行级状态，每次 run 新建，不挂在 agent 上，由 `run` 内部调度、不作为事件监听者，对外作为 `RunResult.usage` 暴露，Trace 的 `session_end` 与 worker 结果都从它取值。
+`agents/agent/state.py` 的 `RunState`，一次 `run` 内全部事件事实的唯一累计者：`__call__(event)` 用模式匹配消费事件，`LLMFinished` 记模型用量与单次输入归因（`phase` 为 `main` 时另记主循环工具请求次数）、`SummaryFinished` 记摘要次数与摘要用量/输入、`ToolCallFinished` 按工具名/执行状态/失败原因记调用结果，其余事件忽略；只累计基础事实，可推导的统计指标不重复维护。每次 `run` 新建，不挂 agent、不提供 `reset()`；作为运行级 `emit` 的第一个消费者先于外部监听者收到事件，`total_tokens` 供运行期间判断预算，`snapshot(*, final_text, status, steps, duration_seconds)` 生成唯一 `RunResult`（复制容器，与状态不共享可变对象）。
 
-避免使用：用量统计（裸称，与 `ContextUsageTracker` 混淆）、token 计数。
+避免使用：运行用量、用量统计、上下文用量归因（均为已删除的记账类）。
+
+## 运行用量（TokenUsage）
+
+`agents/agent/run.py` 的冻结 dataclass `TokenUsage`，一次运行结束后对外暴露的模型用量纯数据：`input_tokens`、`output_tokens`、`total_tokens`、`cached_tokens` 与 `cache_hit_available`（没有任何一轮带 usage 或某轮缺缓存字段即为否），由 `RunState.snapshot()` 复制出来，不再提供累加方法。
+
+避免使用：RunUsage、运行用量记账。
 
 ## 运行结果（RunResult）
 
-`agents/agent/run.py` 的冻结 dataclass `RunResult`，一次运行结束后的完整结果：最终回答 `final_text`、结束原因 `status`（`RunStatus`，`str, Enum`，四值：`SUCCESS` / `ERROR` / `BUDGET` / `MAX_STEPS`，对应自然结束或未触上限、LLM 调用失败、token 预算耗尽、步数上限）、执行步数 `steps`、耗时 `duration_seconds`、运行用量 `usage`（本次 `RunUsage` 实例）与上下文用量归因 `context_usage`（归因器 `to_dict()` 的 dict）。`CodeAgent` 在运行结束处只构造一次：以 `AgentFinished` 事件分发，事件只带 `result`，Trace 的 `session_end` 由 `TraceRecorder` 从该结果取字段拼出现有 payload（`status` 按 `.value` 输出原字符串），`run()` 直接返回该结果，worker 也只从它取值。
+`agents/agent/run.py` 的冻结 dataclass `RunResult`，一次运行结束后的完整结果：最终回答 `final_text`、结束原因 `status`（`RunStatus`，`str, Enum`，四值：`SUCCESS` / `ERROR` / `BUDGET` / `MAX_STEPS`，对应自然结束或未触上限、LLM 调用失败、token 预算耗尽、步数上限）、执行步数 `steps`、耗时 `duration_seconds`、运行用量 `usage`（`TokenUsage`）、上下文用量 `context_usage`（`ContextUsage`）与工具结果计数 `tool_outcomes`（`tuple[ToolOutcome, ...]`，按 `(tool_name, status, failure)` 分组、保持首次出现顺序）。`CodeAgent` 在运行结束处由 `RunState.snapshot()` 只构造一次：以 `AgentFinished` 事件分发，事件只带 `result`，Trace 的 `session_end` 由 `TraceRecorder` 从该结果取字段拼出现有 payload（`status` 按 `.value` 输出原字符串），`run()` 直接返回同一实例，worker 也只从它取值。
 
 避免使用：运行记录、会话元数据（指代本对象时）、结束状态（过泛）。
 
-## 上下文用量归因（ContextUsageTracker）
+## 单次输入归因（InputAttribution）
 
-`agents/context/usage_tracker.py` 的 `ContextUsageTracker`，把每次请求的真实输入 token 用最大余数法按长度份额分到类别与工具上，输出 `context_usage`。只处理输入 token 的分布，不参与运行总量的记账；同样是运行级状态，每次 run 新建。
+`agents/context/attribution.py` 的 `attribute_input(context, schemas, prompt_tokens)`：无状态函数，把一次请求的真实输入 token 用最大余数法按长度份额分配到类别（`CATEGORY_KEYS`：`system` / `tool_schema` / `user` / `assistant` / `tool_result` / `summary_message` / `summary_call` / `conclude_instruction`）与工具（按工具名汇总参数与结果的输入 token，工具调用 ID 到工具名的映射每次从 `context.messages` 里的 `tool_calls` 现算），返回冻结的 `InputAttribution(categories, tools)`。只处理输入 token 的分布、不跨请求累计；`prompt_tokens` 缺失或非正时返回全零归因。工具请求次数（按工具名计 `calls`，含未知工具与参数解析失败）不计入归因，由 `RunState` 从 `LLMFinished` 的 `phase` 与响应的工具调用计数。
 
-避免使用：用量统计（裸称）、上下文用量（裸称，容易被当作运行总量）。
+避免使用：上下文用量归因、ContextUsageTracker、用量统计（裸称）。
+
+## 上下文用量（ContextUsage）
+
+`agents/agent/run.py` 的冻结 dataclass `ContextUsage`，运行结束时对外的输入 token 分布汇总：`categories`（类别 → 输入 token）、`tools`（工具名 → `ToolUsage(input_tokens, calls)`）与 `summary_calls`（摘要触发次数，触发即计数）。只由 `RunState` 跨请求累计后复制到快照，不再暴露 `to_dict()`；worker 上报形状由评测模块的纯函数转回。
+
+避免使用：ContextUsageTracker、上下文用量归因。
+
+## 工具结果计数（ToolOutcome）
+
+`agents/agent/run.py` 的冻结 dataclass `ToolOutcome`，同一 `(tool_name, status, failure)` 工具调用结果的聚合计数：工具名保持事件原文（不 strip、不改大小写）、执行状态取 `ToolStatus`、失败原因取 `ToolCallFailure | None`、`count` 为次数。参数解析失败的调用（`ToolCallFailure.INVALID_ARGUMENTS`）在 `RunState` 里照常计数，是否跳过由消费方决定（worker 跳过）；未知工具同时是工具错误由消费方按状态与失败原因推导。
+
+避免使用：工具调用结果（会与 `ToolCallResult` 混淆）、诊断计数、工具统计。
 
 ## 尾部估算
 
@@ -158,7 +176,7 @@
 
 按配置在构建 agent 时决定创建哪些组件：开关关闭就不实例化 pruner/summarizer、不注册工具、不接入对应流水线；运行期不再用 if 短路。装配入口是工厂函数，组件全部由调用方装配好后注入 `CodeAgent`。
 
-`CodeAgent` 本身不做任何装配：它只接收已装配好的 `context_builder`、`tool_runtime` 与可选的 `listeners`（事件监听者列表），历史统一从 `context_builder.history` 取，不再持有 `Config`，也不再持有 `trace_logger`。装配顺序（`session_start` 事件、Trace 记录器、诊断消费者、Recall 注册等）由调用方负责；`build_context_builder` 仍是上下文组件唯一工厂，Trace 由调用方按 `config.trace` 就地构造 `TraceLogger` 并以 `TraceRecorder` 包装后放进 `listeners`。
+`CodeAgent` 本身不做任何装配：它只接收已装配好的 `context_builder`、`tool_runtime` 与可选的 `listeners`（事件监听者列表），历史统一从 `context_builder.history` 取，不再持有 `Config`，也不再持有 `trace_logger`。装配顺序（`session_start` 事件、Trace 记录器、Recall 注册等）由调用方负责；`build_context_builder` 仍是上下文组件唯一工厂，Trace 由调用方按 `config.trace` 就地构造 `TraceLogger` 并以 `TraceRecorder` 包装后放进 `listeners`。运行统计不靠装配：每次 `run` 自建 `RunState` 作为第一个消费者。
 
 避免使用：功能开关（指代运行期分支时）、运行期开关。
 
@@ -228,13 +246,13 @@ agent 处理代码的目录，作为 `AccessPolicy` 的工作区边界：沙箱�
 
 ## 运行事件（AgentEvent）
 
-`agents/agent/event.py` 里 7 个冻结 dataclass 之并：`LLMDelta`（流式增量，`kind` 为 `thinking` / `content` 加 `text`）、`LLMFinished`（带 `LLMResponse`，主循环与收尾共用）、`SummaryFinished`（带 `SummaryOutcome`）、`ToolCallStarted`（`tool_call_id`、`tool_name`、`args`）、`ToolCallFinished`（带 `ToolCallResult`）、`ErrorOccurred`（`message`）、`AgentFinished`（带 `RunResult`），每条显式带 `run_index`、`step`、`timestamp` 三个公共字段。事件只带结果对象，不携带 agent 名称，也不再是 `type` + `data` 字典；`AgentEvent` 只是标注用的 `Union` 类型别名，没有基类。
+`agents/agent/event.py` 里 7 个冻结 dataclass 之并：`LLMDelta`（流式增量，`kind` 为 `thinking` / `content` 加 `text`）、`LLMFinished`（带 `LLMResponse`、`phase` 与 `attribution`），`SummaryFinished`（带 `SummaryOutcome`）、`ToolCallStarted`（`tool_call_id`、`tool_name`、`args`）、`ToolCallFinished`（带 `ToolCallResult`）、`ErrorOccurred`（`message`）、`AgentFinished`（带 `RunResult`），每条显式带 `run_index`、`step`、`timestamp` 三个公共字段。事件只带结果对象，不携带 agent 名称，也不再是 `type` + `data` 字典；`AgentEvent` 只是标注用的 `Union` 类型别名，没有基类。
 
 避免使用：流式事件、StreamEvent、事件类型枚举。
 
 ## 事件监听者（listener）
 
-`CodeAgent` 构造参数 `listeners` 里的可调用对象，签名 `(event: AgentEvent) -> None`；`emit` 逐个调用，任一监听者抛异常直接向上传播、运行失败。监听者负责自己的映射与状态，调用方负责装配（`listeners=[TraceRecorder(logger), WorkerDiagnostics()]`）；`RunUsage` 与 `ContextUsageTracker` 不是监听者，仍由 `run` 内部调度。
+`CodeAgent` 构造参数 `listeners` 里的可调用对象，签名 `(event: AgentEvent) -> None`；`run()` 内的运行级 `emit` 先把事件交给新建的 `RunState`，再逐个调用外部监听者，任一监听者抛异常直接向上传播、运行失败。监听者负责自己的映射与状态，调用方负责装配（`listeners=[TraceRecorder(logger)]`）；Worker 不再注册统计监听者，直接从 `RunResult` 推导报表。
 
 避免使用：回调、hook、订阅者。
 
@@ -330,7 +348,7 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 
 ## worker 诊断
 
-单实例生成结果里的 `diagnostics`：由 `WorkerDiagnostics`（`eval/worker_diagnostics.py`，作为事件监听者可调用）消费 `CodeAgent` 的运行事件逐条累计，按单次运行新建，只含四项调用计数（`tool_calls`、`bash_calls`、`unknown_tools`、`tool_errors`）；`context_flags`、`tools`、`cache_hit_available` 由 `run_task` 拼入。参数解析失败的调用不计入；不再统计测试运行次数与编辑文件集合。
+单实例生成结果里的 `diagnostics`：由 `eval/worker_diagnostics.py` 的纯函数 `build_diagnostics(result)` 从 `RunResult.tool_outcomes` 推导四项调用计数（`tool_calls`、`bash_calls`、`unknown_tools`、`tool_errors`），不再注册事件监听者；`context_flags`、`tools`、`cache_hit_available` 由 `run_task` 拼入。参数解析失败（`INVALID_ARGUMENTS`）的调用跳过不计；`context_usage` 上报形状由评测侧纯函数从 `ContextUsage` 转回；不再统计测试运行次数与编辑文件集合。
 
 避免使用：性能分析数据、agent 指标。
 
@@ -417,6 +435,24 @@ worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`
 `agents/core/streaming.py` 的 `StreamEvent`（`type` + `timestamp` + `agent_name` + `data` 字典）与 `StreamEventType` 枚举、`CodeAgent.stream_run` 生成器入口，以及 `CodeAgent` 的 `trace_logger` 参数与 `_log` 私有埋点；已删除，改为冻结事件对象与 `listeners` 分发，Trace 由 `TraceRecorder` 接管。
 
 避免使用：StreamEvent、StreamEventType、stream_run、AGENT_FINISH/TOOL_CALL_START/TOOL_CALL_FINISH/LLM_CHUNK/THINKING/ERROR 事件名。
+
+## 运行用量（RunUsage）（已废弃）
+
+`agents/agent/run.py` 的可变记账类 `RunUsage`；已删除，模型用量由 `RunState` 消费 `LLMFinished`/`SummaryFinished` 累计、快照为冻结的 `TokenUsage`。
+
+避免使用：RunUsage、运行用量记账。
+
+## 上下文用量归因（ContextUsageTracker）（已废弃）
+
+`agents/context/usage_tracker.py` 的 `ContextUsageTracker` 及其 `begin_request` / `commit_request` / `abort_request` 协议；已删除，单次请求归因改为无状态函数 `attribute_input`，跨请求累计由 `RunState` 负责。
+
+避免使用：ContextUsageTracker、usage_tracker、上下文用量归因。
+
+## Worker 诊断监听者（WorkerDiagnostics）（已废弃）
+
+`eval/worker_diagnostics.py` 的 `WorkerDiagnostics` 事件监听者；已删除，Worker 不再注册统计监听者，改由纯函数 `build_diagnostics(result)` 从 `RunResult.tool_outcomes` 推导四项计数。
+
+避免使用：WorkerDiagnostics、诊断监听者。
 
 ## 行为基线
 
