@@ -12,9 +12,11 @@ from urllib.parse import quote
 import requests
 
 from .protocol import (
+    DEFAULT_WAIT_SECONDS,
     AgentLabBadRequest,
     AgentLabConflict,
     AgentLabError,
+    AgentLabInternalError,
     AgentLabLeaseLost,
     AgentLabNotFound,
     AgentLabUnavailable,
@@ -26,7 +28,6 @@ from .protocol import (
 )
 
 DEFAULT_REQUEST_TIMEOUT = 40.0
-DEFAULT_CLAIM_POLL_TIMEOUT = 30.0
 # claim 的 HTTP 读超时必须比服务端挂起时间长，否则会把正常长轮询当成超时。
 CLAIM_EXTRA_TIMEOUT = 5.0
 
@@ -37,11 +38,9 @@ class AgentLabClient:
         base_url: str,
         *,
         request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
-        claim_poll_timeout: float = DEFAULT_CLAIM_POLL_TIMEOUT,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.request_timeout = request_timeout
-        self.claim_poll_timeout = claim_poll_timeout
 
     # ------------------------------------------------------------------ API --
 
@@ -50,16 +49,12 @@ class AgentLabClient:
         worker_id: str,
         executors: Sequence[str],
         *,
-        poll_timeout: float | None = None,
+        wait_seconds: float = DEFAULT_WAIT_SECONDS,
     ) -> Task | None:
-        timeout = max(
-            self.request_timeout,
-            (poll_timeout if poll_timeout is not None else self.claim_poll_timeout)
-            + CLAIM_EXTRA_TIMEOUT,
-        )
+        timeout = max(self.request_timeout, wait_seconds + CLAIM_EXTRA_TIMEOUT)
         response = self._post(
             "/api/tasks/claim",
-            ClaimRequest(worker_id, executors).to_dict(),
+            ClaimRequest(worker_id, executors, wait_seconds).to_dict(),
             timeout=timeout,
         )
         if response.status_code == 204:
@@ -70,10 +65,10 @@ class AgentLabClient:
         except (KeyError, TypeError, ValueError) as exc:
             raise AgentLabBadRequest(f"claim 响应不可解析: {exc}") from exc
 
-    def heartbeat(self, task_id: str, worker_id: str) -> dict[str, Any]:
+    def heartbeat(self, task_id: str, worker_id: str, attempt: int) -> dict[str, Any]:
         response = self._post(
             f"/api/tasks/{quote(task_id, safe='')}/heartbeat",
-            HeartbeatRequest(worker_id).to_dict(),
+            HeartbeatRequest(worker_id, attempt).to_dict(),
         )
         self._raise_for_status(response)
         return self._json(response)
@@ -82,13 +77,19 @@ class AgentLabClient:
         self,
         task_id: str,
         worker_id: str,
+        attempt: int,
         status: ResultStatus,
         result: dict[str, Any],
     ) -> dict[str, Any]:
         response = self._post(
             f"/api/tasks/{quote(task_id, safe='')}/complete",
-            CompleteRequest(worker_id, status, result).to_dict(),
+            CompleteRequest(worker_id, attempt, status, result).to_dict(),
         )
+        self._raise_for_status(response)
+        return self._json(response)
+
+    def get_agent_config(self, agent_config_id: str) -> dict[str, Any]:
+        response = self._get(f"/api/agent-configs/{quote(agent_config_id, safe='')}")
         self._raise_for_status(response)
         return self._json(response)
 
@@ -106,6 +107,21 @@ class AgentLabClient:
             return requests.post(
                 url,
                 json=payload,
+                timeout=timeout if timeout is not None else self.request_timeout,
+            )
+        except requests.RequestException as exc:
+            raise AgentLabUnavailable(f"请求 {url} 失败: {exc}") from exc
+
+    def _get(
+        self,
+        path: str,
+        *,
+        timeout: float | None = None,
+    ) -> requests.Response:
+        url = f"{self.base_url}{path}"
+        try:
+            return requests.get(
+                url,
                 timeout=timeout if timeout is not None else self.request_timeout,
             )
         except requests.RequestException as exc:
@@ -132,6 +148,8 @@ class AgentLabClient:
             raise AgentLabConflict(detail, status_code=status)
         if status == 410:
             raise AgentLabLeaseLost(detail, status_code=status)
+        if status == 500:
+            raise AgentLabInternalError(detail, status_code=status)
         if status >= 500:
             raise AgentLabUnavailable(detail, status_code=status)
         raise AgentLabBadRequest(detail, status_code=status)

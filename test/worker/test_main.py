@@ -5,14 +5,7 @@ from __future__ import annotations
 from worker.main import main
 
 
-def test_missing_configs_exit_nonzero(tmp_path):
-    code = main(
-        [
-            "--config",
-            str(tmp_path / "missing-worker.yaml"),
-            "--agent-config",
-            str(tmp_path / "missing-agent.yaml"),
-        ]
-    )
+def test_missing_config_exits_nonzero(tmp_path):
+    code = main(["--config", str(tmp_path / "missing-worker.yaml")])
 
     assert code == 2

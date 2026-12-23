@@ -1,11 +1,11 @@
 # worker 本地配置：平台连接、执行器、容器与超时。
-# agent 行为来自 --agent-config 指定的另一份 YAML。
+# agent 行为由平台按任务下发，本地只保留这份配置。
 
 platform:
   base_url: http://127.0.0.1:8765
   # worker_id 缺省为 hostname-pid；需要固定身份时再填
   request_timeout: 40
-  claim_poll_timeout: 30
+  wait_seconds: 30
   poll_interval: 1
   heartbeat_interval: 10
 

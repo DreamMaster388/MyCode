@@ -1,4 +1,4 @@
-"""worker 启动入口：python -m worker.main --config ... --agent-config ..."""
+"""worker 启动入口：python -m worker.main --config ..."""
 
 from __future__ import annotations
 
@@ -10,11 +10,7 @@ import threading
 from collections.abc import Sequence
 
 from .client import AgentLabClient
-from .config import (
-    effective_agent_config,
-    load_agent_config,
-    load_worker_config,
-)
+from .config import load_worker_config
 from .register import build_executors
 from .runtime import WorkerFatalError, WorkerRuntime
 
@@ -24,7 +20,6 @@ logger = logging.getLogger("worker.main")
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="启动 AgentLab worker")
     parser.add_argument("--config", required=True, help="worker 本地配置 YAML")
-    parser.add_argument("--agent-config", required=True, help="agent 配置 YAML")
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args(argv)
 
@@ -37,11 +32,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     try:
         worker_config = load_worker_config(args.config)
-        agent_config = effective_agent_config(
-            load_agent_config(args.agent_config),
-            worker_config,
-        )
-        registry = build_executors(worker_config, agent_config)
+        registry = build_executors(worker_config)
     except Exception as exc:  # ConfigError 及其包装
         print(f"[worker] 启动失败: {exc}", file=sys.stderr)
         return 2
@@ -49,7 +40,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     client = AgentLabClient(
         worker_config.platform.base_url,
         request_timeout=worker_config.platform.request_timeout,
-        claim_poll_timeout=worker_config.platform.claim_poll_timeout,
     )
     runtime = WorkerRuntime(client, registry, worker_config)
 

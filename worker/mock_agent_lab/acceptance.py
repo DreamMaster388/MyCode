@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import signal
 import socket
 import subprocess
@@ -26,7 +25,12 @@ from ..executors.swebench_judge import resolve_swebench_python
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE = Path(__file__).with_name("fixtures") / "swebench-lite-astropy-12907.json"
-DEFAULT_AGENT_CONFIG = REPO_ROOT / "configs" / "arms" / "full.yaml"
+FULL_AGENT_CONFIG = {
+    "tools": ["Read", "Write", "Edit", "Bash", "Grep", "Glob"],
+    "truncation": {"enabled": True},
+    "summary": {"enabled": True},
+    "recall": {"enabled": True},
+}
 
 
 def _free_port() -> int:
@@ -70,21 +74,6 @@ def _pick(records: list[dict[str, Any]], executor: str) -> dict[str, Any] | None
     return best
 
 
-def _agent_config_with_env(path: Path, results_dir: Path) -> Path:
-    """用 .env 的 provider 覆盖 agent 配置的 llm 段，API key 仍走环境变量。"""
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    llm = data.setdefault("llm", {})
-    model = os.environ.get("LLM_MODEL_ID")
-    base_url = os.environ.get("LLM_BASE_URL")
-    if model:
-        llm["model"] = model
-    if base_url:
-        llm["base_url"] = base_url
-    target = results_dir / "agent.yaml"
-    target.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    return target
-
-
 def _worker_yaml(
     results_dir: Path,
     port: int,
@@ -95,7 +84,7 @@ def _worker_yaml(
             "base_url": f"http://127.0.0.1:{port}",
             "worker_id": "acceptance",
             "request_timeout": 40,
-            "claim_poll_timeout": 5,
+            "wait_seconds": 5,
             "poll_interval": 1,
             "heartbeat_interval": 10,
         },
@@ -141,8 +130,8 @@ def _validate(
         return ["没有判分结果"]
     if generate.get("agent_config_id") != agent_config_id:
         errors.append("生成结果的 agent_config_id 不匹配")
-    if judge.get("agent_config_id") != agent_config_id:
-        errors.append("判分结果的 agent_config_id 不匹配")
+    if judge.get("agent_config_id") is not None:
+        errors.append("判分任务不应携带 agent_config_id")
     if generate.get("status") != "ok":
         errors.append(f"生成任务状态为 {generate.get('status')}")
     result = generate.get("result") or {}
@@ -170,7 +159,6 @@ def _validate(
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="跑一条 SWE-bench 实例的完整 worker 链路")
     parser.add_argument("--instance", default=str(DEFAULT_FIXTURE))
-    parser.add_argument("--agent-config", default=str(DEFAULT_AGENT_CONFIG))
     parser.add_argument("--agent-config-id", default="full")
     parser.add_argument("--swebench-python", default=None)
     parser.add_argument("--results-dir", default=None)
@@ -182,12 +170,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     load_dotenv(REPO_ROOT / ".env")
     instance_path = Path(args.instance).expanduser().resolve()
-    agent_config = Path(args.agent_config).expanduser().resolve()
     if not instance_path.is_file():
         print(f"[验收] 实例不存在: {instance_path}", file=sys.stderr)
-        return 2
-    if not agent_config.is_file():
-        print(f"[验收] agent 配置不存在: {agent_config}", file=sys.stderr)
         return 2
     try:
         swebench_python = resolve_swebench_python(args.swebench_python)
@@ -204,15 +188,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     seed_path.write_text(
         json.dumps(
             {
-                "agent_config_id": args.agent_config_id,
-                "executor": "swebench_generate",
-                "payload": json.loads(instance_path.read_text(encoding="utf-8")),
+                "agent_configs": {args.agent_config_id: FULL_AGENT_CONFIG},
+                "tasks": [
+                    {
+                        "agent_config_id": args.agent_config_id,
+                        "executor": "swebench_generate",
+                        "payload": json.loads(instance_path.read_text(encoding="utf-8")),
+                    }
+                ],
             },
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
-    agent_config = _agent_config_with_env(agent_config, results_dir)
     worker_yaml = results_dir / "worker.yaml"
     port = _free_port()
     worker_yaml.write_text(
@@ -238,8 +226,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 str(results_dir / "mock"),
                 "--lease-seconds",
                 "90",
-                "--claim-poll-timeout",
-                "5",
             ],
             cwd=REPO_ROOT,
             stdout=mock_log,
@@ -248,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not _wait_port(port, 15):
             print("[验收] mock 平台没有启动", file=sys.stderr)
             return 1
-        print(f"[验收] agent 配置: {agent_config}", flush=True)
+        print(f"[验收] agent 配置编号: {args.agent_config_id}", flush=True)
         worker = subprocess.Popen(
             [
                 sys.executable,
@@ -256,8 +242,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "worker.main",
                 "--config",
                 str(worker_yaml),
-                "--agent-config",
-                str(agent_config),
                 "--log-level",
                 "INFO",
             ],

@@ -24,12 +24,14 @@ class Heartbeat:
         client: AgentLabClient,
         worker_id: str,
         task_id: str,
+        attempt: int,
         *,
         interval: float,
     ) -> None:
         self._client = client
         self._worker_id = worker_id
         self._task_id = task_id
+        self._attempt = attempt
         self._interval = interval
         self._stop = threading.Event()
         self.lost = threading.Event()
@@ -53,7 +55,7 @@ class Heartbeat:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self._client.heartbeat(self._task_id, self._worker_id)
+                self._client.heartbeat(self._task_id, self._worker_id, self._attempt)
             except (AgentLabLeaseLost, AgentLabNotFound, AgentLabConflict) as exc:
                 logger.warning(
                     "任务 %s 心跳终止（HTTP %s）: %s",

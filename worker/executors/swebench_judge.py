@@ -7,12 +7,12 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from agents.core.app_config import ConfigError
+from agents.core.app_config import Config, ConfigError
 
 from ..config import JudgeExecutorSettings
-from .base import Executor
+from .base import ExecutionResult, Executor
 
 _CANDIDATE_PYTHONS = (
     Path.home() / "anaconda3/envs/swebench/bin/python",
@@ -21,6 +21,10 @@ _CANDIDATE_PYTHONS = (
 )
 
 MODEL_NAME = "worker"
+
+
+def _outcome(status: Literal["ok", "error"], **result: Any) -> ExecutionResult:
+    return ExecutionResult(status=status, result=result)
 
 
 def resolve_swebench_python(configured: str | None) -> str:
@@ -60,20 +64,24 @@ class SwebenchJudgeExecutor(Executor):
         self._task_timeout = task_timeout
         self._swebench_python = swebench_python
 
-    def run(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def run(
+        self,
+        payload: dict[str, Any],
+        agent_config: Config | None = None,
+    ) -> ExecutionResult:
         instance = {key: value for key, value in payload.items() if key != "model_patch"}
         instance_id = str(instance.get("instance_id") or "")
         if not instance_id:
-            return {"status": "error", "error": "判分任务缺少 instance_id"}
+            return _outcome("error", error="判分任务缺少 instance_id")
 
         patch = str(payload.get("model_patch") or "")
         if not patch.strip():
-            return {
-                "status": "ok",
-                "resolved": False,
-                "reason": "empty_patch",
-                "instance_id": instance_id,
-            }
+            return _outcome(
+                "ok",
+                resolved=False,
+                reason="empty_patch",
+                instance_id=instance_id,
+            )
 
         report_dir = Path(self._config.report_dir).expanduser().resolve()
         report_dir.mkdir(parents=True, exist_ok=True)
@@ -127,31 +135,31 @@ class SwebenchJudgeExecutor(Executor):
             )
         except subprocess.TimeoutExpired as exc:
             _write_log(log_path, cmd, exc.stdout, exc.stderr)
-            return {
-                "status": "error",
-                "error": f"harness 超时（{self._task_timeout}s）",
-                "instance_id": instance_id,
-                "log_path": str(log_path),
-            }
+            return _outcome(
+                "error",
+                error=f"harness 超时（{self._task_timeout}s）",
+                instance_id=instance_id,
+                log_path=str(log_path),
+            )
         except OSError as exc:
             _write_log(log_path, cmd, "", str(exc))
-            return {
-                "status": "error",
-                "error": f"harness 启动失败: {exc}",
-                "instance_id": instance_id,
-                "log_path": str(log_path),
-            }
+            return _outcome(
+                "error",
+                error=f"harness 启动失败: {exc}",
+                instance_id=instance_id,
+                log_path=str(log_path),
+            )
 
         _write_log(log_path, cmd, completed.stdout, completed.stderr)
         report_path = self._find_report(report_dir, run_id, instance_id)
         if report_path is None:
             tail = (completed.stderr or completed.stdout or "").strip()[-800:]
-            return {
-                "status": "error",
-                "error": f"harness 未产出报告（exit {completed.returncode}）: {tail}",
-                "instance_id": instance_id,
-                "log_path": str(log_path),
-            }
+            return _outcome(
+                "error",
+                error=f"harness 未产出报告（exit {completed.returncode}）: {tail}",
+                instance_id=instance_id,
+                log_path=str(log_path),
+            )
 
         return self._parse_report(
             report_path,
@@ -184,58 +192,58 @@ class SwebenchJudgeExecutor(Executor):
         report_path: Path,
         instance_id: str,
         log_path: Path,
-    ) -> dict[str, Any]:
+    ) -> ExecutionResult:
         try:
             data = json.loads(report_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            return {
-                "status": "error",
-                "error": f"报告不可解析: {exc}",
-                "instance_id": instance_id,
-                "report_path": str(report_path),
-                "log_path": str(log_path),
-            }
+            return _outcome(
+                "error",
+                error=f"报告不可解析: {exc}",
+                instance_id=instance_id,
+                report_path=str(report_path),
+                log_path=str(log_path),
+            )
 
         if instance_id in data and isinstance(data[instance_id], dict):
             report = data[instance_id]
             if report.get("infra_failure"):
-                return {
-                    "status": "error",
-                    "reason": "infra_failure",
-                    "resolved": False,
-                    "instance_id": instance_id,
-                    "report_path": str(report_path),
-                    "log_path": str(log_path),
-                }
-            return {
-                "status": "ok",
-                "resolved": bool(report.get("resolved")),
-                "instance_id": instance_id,
-                "patch_applied": bool(report.get("patch_successfully_applied")),
-                "tests": _tests_summary(report.get("tests_status") or {}),
-                "report_path": str(report_path),
-                "log_path": str(log_path),
-            }
+                return _outcome(
+                    "error",
+                    reason="infra_failure",
+                    resolved=False,
+                    instance_id=instance_id,
+                    report_path=str(report_path),
+                    log_path=str(log_path),
+                )
+            return _outcome(
+                "ok",
+                resolved=bool(report.get("resolved")),
+                instance_id=instance_id,
+                patch_applied=bool(report.get("patch_successfully_applied")),
+                tests=_tests_summary(report.get("tests_status") or {}),
+                report_path=str(report_path),
+                log_path=str(log_path),
+            )
 
         resolved_ids = set(data.get("resolved_ids") or [])
         error_ids = set(data.get("error_ids") or [])
         infra_ids = set(data.get("infra_failure_ids") or [])
         if instance_id in error_ids or instance_id in infra_ids:
-            return {
-                "status": "error",
-                "reason": "infra_failure" if instance_id in infra_ids else "harness_error",
-                "resolved": False,
-                "instance_id": instance_id,
-                "report_path": str(report_path),
-                "log_path": str(log_path),
-            }
-        return {
-            "status": "ok",
-            "resolved": instance_id in resolved_ids,
-            "instance_id": instance_id,
-            "report_path": str(report_path),
-            "log_path": str(log_path),
-        }
+            return _outcome(
+                "error",
+                reason="infra_failure" if instance_id in infra_ids else "harness_error",
+                resolved=False,
+                instance_id=instance_id,
+                report_path=str(report_path),
+                log_path=str(log_path),
+            )
+        return _outcome(
+            "ok",
+            resolved=instance_id in resolved_ids,
+            instance_id=instance_id,
+            report_path=str(report_path),
+            log_path=str(log_path),
+        )
 
 
 def _tests_summary(tests_status: dict[str, Any]) -> dict[str, dict[str, int]]:

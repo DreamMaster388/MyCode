@@ -168,7 +168,7 @@
 
 ## 统一配置
 
-全项目唯一的配置数据模型（`Config`），覆盖 `llm`、`agent`、`tools`、`context`、`security`、`trace`、`worker` 七段；worker 按入口读取不同 YAML。`experiment`、`arm`、`dataset`、`split`、`limit`、`workers`、判分与汇总属于实验平台，不在统一配置内。
+全项目唯一的配置数据模型（`Config`），覆盖 `llm`、`agent`、`tools`、`context`、`security`、`trace`、`worker` 七段；`Config()` 同时提供默认值，通用 `load_config` 仍可从本地 YAML 加载。worker 不再加载 agent YAML：生成任务由 AgentLab 按 `agent_config_id` 下发配置，worker 以 `Config()` 默认值为底只覆盖平台能表达的字段；worker 本地只加载 worker 配置。`experiment`、`arm`、`dataset`、`split`、`limit`、`workers`、判分与汇总属于实验平台，不在统一配置内。
 
 避免使用：消融配置（指代统一配置时）、项目配置（过泛）。
 
@@ -312,19 +312,19 @@ MyCode 的无状态执行单元：从 AgentLab 的任务队列领取单实例任
 
 ## worker 配置
 
-worker 启动时本地加载的配置：平台连接、`worker_id`、执行器开关、容器参数与任务超时；不含 agent 行为。实现载体是 `worker/config.py`。
+worker 启动时本地加载的配置：平台连接、`worker_id`、claim 等待时间 `wait_seconds`、执行器开关、容器参数与任务超时；不含 agent 行为。实现载体是 `worker/config.py`，仍是 worker 唯一的本地 YAML。
 
 避免使用：运行配置（过泛）。
 
 ## agent 配置（智能体配置）
 
-定义 agent 行为的配置：模型、提示词、工具、上下文开关、trace/security 等；由 AgentLab 配置库按唯一编号（`agent_config_id`）维护。本轮不查库，worker 启动时用 `--agent-config` 本地加载一份统一 `Config`，任务里的编号只回显。
+定义 agent 行为的配置，由 AgentLab 配置库按唯一编号（`agent_config_id`）维护。worker 不再接受本地 agent 配置；每个生成任务 claim 后由 runtime 按编号从 `GET /api/agent-configs/{id}` 现取（不缓存），并以 `Config()` 默认值为底只覆盖平台能表达的 `tools`、`window`、`compression_threshold`、`truncation`、`summary`、`recall`。模型、`base_url`、提示词、`max_steps` 等平台不提供的字段一律用 `Config` 默认值，API key 仍只读环境变量。`path_guard`、`kernel_sandbox` 与未知字段宽松忽略；已知字段类型或取值非法视为配置无效。判分任务不读配置，`agent_config_id` 为 `null`。
 
 避免使用：智能体参数、模型配置（指代整个 agent 行为时）。
 
 ## 心跳
 
-worker 执行任务期间周期性调用 `POST /api/tasks/{id}/heartbeat` 续租；本轮只续租，不携带进度，也不因取消或租约失效中断正在跑的任务。
+worker 执行任务期间周期性调用 `POST /api/tasks/{id}/heartbeat` 续租，请求携带 `worker_id` 与本次任务的 `attempt`；只续租，不携带进度。心跳被 404/409/410 或不可重试错误终止后，worker 继续跑完当前执行但不提交结果，随后领取下一条任务。
 
 避免使用：进度上报（本轮不做）。
 
@@ -336,13 +336,25 @@ worker 内按任务类型分派的执行单元，实现载体是 `worker/executo
 
 ## 任务
 
-AgentLab 下发给 worker 的单实例工作项，由 `agent_config_id`、执行器类型（`swebench_generate` / `swebench_judge`）与载荷组成；生成任务的载荷是完整 SWE-bench 实例记录，判分任务的载荷在此基础上带 `model_patch`。粒度为单个 `instance_id`。
+AgentLab 下发给 worker 的单实例工作项，信封含 `task_id`、`agent_config_id`（判分任务为 `null`）、执行器类型（`swebench_generate` / `swebench_judge`）、`payload`、`attempt` 与 `lease_seconds`。生成任务的载荷是 16 字段 SWE-bench 实例记录（不含金标 `patch`），判分任务的载荷在此基础上带 `model_patch`。粒度为单个 `instance_id`。
 
 避免使用：job、批次（指代单实例时）。
 
+## 尝试编号（attempt）
+
+平台每次把任务分配给 worker 时授予的递增编号，从 1 开始、上限 3；worker 必须在 `heartbeat` 与 `complete` 请求体中原样回传。它是这次执行是否仍是任务主人的凭据：小于当前值返回 410，旧执行的结果必须丢弃；大于当前值返回 409。租约到期后 `attempt < 3` 可被重领并递增，`attempt = 3` 到期落 `exhausted`。
+
+避免使用：重试次数（会与 worker 客户端重试混淆）、lease id。
+
+## 等待时间（wait_seconds）
+
+worker 在 `claim` 请求体中声明的长轮询挂起上限（秒），取值 0–60，缺省 30；0 表示短轮询。平台可提前返回，超时仍无任务时返回 204。worker 配置字段与请求字段同名，取代原来的 `claim_poll_timeout`。
+
+避免使用：轮询间隔（指代 claim 挂起上限时）、poll timeout。
+
 ## 结果
 
-worker 返回给 AgentLab 的单实例记录。生成结果含 `agent_config_id`、`model_patch`、状态/错误、步数与 token/usage、`diagnostics` 与 `context_usage`，不含 `resolved`；判分结果含 `agent_config_id`、`resolved`、`FAIL_TO_PASS` / `PASS_TO_PASS` 摘要与日志、报告路径。两类结果都不带 `experiment`、`arm` 等平台字段；平台据此汇总。
+worker 交回 AgentLab 的执行结果。协议层由 `complete` 请求体顶层的 `worker_id`、`attempt`、`status` 与 `result` 组成：`status`（`ok` / `error`）是任务终态的唯一来源；`result` 只放执行器产出的字段，不再含 `status` 或 `agent_config_id`。生成任务的 `result` 含 `instance_id`、`model_patch`、错误、步数与用量、`diagnostics` 与 `context_usage`，不含 `resolved`；判分任务的 `result` 含 `instance_id`、`resolved`、`FAIL_TO_PASS` / `PASS_TO_PASS` 摘要、报告与日志路径。失败结果同样带 `instance_id`。两类结果都不带 `experiment`、`arm` 等平台字段；平台据此汇总。
 
 避免使用：预测（指代包含诊断的完整结果时）、报告。
 

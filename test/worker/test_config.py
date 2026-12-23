@@ -1,4 +1,4 @@
-"""worker 配置与 agent 配置的分层加载。"""
+"""worker 配置加载。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ import yaml
 from agents.core.app_config import ConfigError
 from worker.config import (
     WorkerConfig,
-    effective_agent_config,
-    load_agent_config,
     load_worker_config,
 )
 
@@ -21,7 +19,7 @@ def _worker_yaml(tmp_path: Path, **overrides) -> Path:
         "platform": {
             "base_url": "http://127.0.0.1:8765",
             "worker_id": "w1",
-            "claim_poll_timeout": 2,
+            "wait_seconds": 2,
             "heartbeat_interval": 3,
         },
         "executors": {
@@ -37,40 +35,17 @@ def _worker_yaml(tmp_path: Path, **overrides) -> Path:
     return path
 
 
-def _agent_yaml(tmp_path: Path, text: str | None = None) -> Path:
-    path = tmp_path / "agent.yaml"
-    path.write_text(
-        text or "llm:\n  model: demo-model\ntrace:\n  enabled: false\nworker:\n  task_timeout: 1\n",
-        encoding="utf-8",
-    )
-    return path
-
-
-def test_load_worker_and_agent_config(tmp_path):
+def test_load_worker_config(tmp_path):
     worker = load_worker_config(_worker_yaml(tmp_path))
-    agent = load_agent_config(_agent_yaml(tmp_path))
 
     assert worker.platform.base_url == "http://127.0.0.1:8765"
     assert worker.platform.worker_id == "w1"
-    assert worker.platform.claim_poll_timeout == 2
+    assert worker.platform.wait_seconds == 2
     assert worker.platform.heartbeat_interval == 3
     assert worker.executors.swebench_generate.enabled is True
     assert worker.executors.swebench_judge.enabled is False
     assert worker.executors.safety.enabled is False
     assert worker.task_timeout == 60
-    assert agent.trace.enabled is False
-
-
-def test_effective_agent_config_overrides_worker_section(tmp_path):
-    worker = load_worker_config(_worker_yaml(tmp_path))
-    agent = load_agent_config(_agent_yaml(tmp_path))
-
-    effective = effective_agent_config(agent, worker)
-
-    assert effective.worker.container.network == "none"
-    assert effective.worker.container.pull_timeout == 10
-    assert effective.worker.task_timeout == 60
-    assert effective.llm.model == "demo-model"
 
 
 def test_worker_id_defaults_to_host_and_pid(tmp_path, monkeypatch):
@@ -86,6 +61,17 @@ def test_worker_id_defaults_to_host_and_pid(tmp_path, monkeypatch):
     assert worker.platform.worker_id == "host-42"
 
 
+@pytest.mark.parametrize("wait_seconds", [-1, 61])
+def test_wait_seconds_must_be_in_range(tmp_path, wait_seconds):
+    path = _worker_yaml(
+        tmp_path,
+        platform={"base_url": "http://127.0.0.1:8765", "wait_seconds": wait_seconds},
+    )
+
+    with pytest.raises(ConfigError, match="wait_seconds"):
+        load_worker_config(path)
+
+
 def test_missing_worker_file_fails(tmp_path):
     with pytest.raises(ConfigError, match="不存在"):
         load_worker_config(tmp_path / "missing.yaml")
@@ -99,13 +85,6 @@ def test_unknown_worker_field_fails(tmp_path):
 
     with pytest.raises(ConfigError, match="unknown"):
         load_worker_config(path)
-
-
-def test_trace_enabled_agent_config_rejected(tmp_path):
-    path = _agent_yaml(tmp_path, "llm:\n  model: demo\ntrace:\n  enabled: true\n")
-
-    with pytest.raises(ConfigError, match="trace"):
-        load_agent_config(path)
 
 
 def test_no_executor_enabled_rejected(tmp_path):
