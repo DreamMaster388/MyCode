@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from agents.core.app_config import Config, ConfigError
+from agents.core.app_config import ConfigError
 
 from .config import WorkerConfig
 from .executors.base import Executor, ExecutorRegistry
 from .executors.swebench_generate import SwebenchGenerateExecutor
 
 
-def build_executors(worker: WorkerConfig, agent: Config) -> ExecutorRegistry:
+def build_executors(worker: WorkerConfig) -> ExecutorRegistry:
     executors: list[Executor] = []
     if worker.executors.swebench_generate.enabled:
-        executors.append(SwebenchGenerateExecutor(agent))
+        executors.append(SwebenchGenerateExecutor())
 
     if worker.executors.swebench_judge.enabled:
         from .executors.swebench_judge import (

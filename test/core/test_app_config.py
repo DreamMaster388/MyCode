@@ -34,6 +34,7 @@ def test_partial_yaml_fills_defaults(tmp_path):
     assert config.security.path_guard.enabled is True
     assert config.security.kernel_sandbox.enabled is True
     assert config.security.kernel_sandbox.backend == "auto"
+    assert config.trace.enabled is False
     assert config.worker.task_timeout == 3600
 
 

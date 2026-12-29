@@ -103,7 +103,7 @@ class ContextSettings(_ConfigModel):
 
 
 class TraceSettings(_ConfigModel):
-    enabled: bool = True
+    enabled: bool = False
     dir: str = Field("memory/traces", min_length=1)
     sanitize: bool = True
     html_include_raw_response: bool = False

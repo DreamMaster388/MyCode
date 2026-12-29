@@ -9,11 +9,14 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from agents.core.app_config import Config, ConfigError
+
+from .agent_config import build_agent_config
 from .client import AgentLabClient
 from .config import WorkerConfig
-from .executors.base import ExecutorRegistry
+from .executors.base import ExecutionResult, ExecutorRegistry
 from .heartbeat import Heartbeat
-from .protocol import AgentLabError, AgentLabUnavailable, Task
+from .protocol import AgentLabError, AgentLabLeaseLost, AgentLabUnavailable, Task
 
 logger = logging.getLogger("worker.runtime")
 
@@ -65,7 +68,7 @@ class WorkerRuntime:
         task = self._client.claim(
             self._config.platform.worker_id,
             self._registry.kinds,
-            poll_timeout=self._config.platform.claim_poll_timeout,
+            wait_seconds=self._config.platform.wait_seconds,
         )
         if task is None:
             return False
@@ -85,32 +88,94 @@ class WorkerRuntime:
             self._client,
             self._config.platform.worker_id,
             task.task_id,
+            task.attempt,
             interval=self._config.platform.heartbeat_interval,
         )
         heartbeat.start()
         try:
-            try:
-                result = self._run_with_timeout(
-                    lambda: self._registry.execute(task.executor, task.payload)
-                )
-            except Exception as exc:  # noqa: BLE001 - 单任务失败必须回传
-                logger.exception("任务 %s 执行失败", task.task_id)
-                result = {
-                    "status": "error",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
+            outcome = self._produce_outcome(task, heartbeat)
         finally:
             heartbeat.stop()
 
-        result["agent_config_id"] = task.agent_config_id
-        status = result.get("status")
-        if status not in ("ok", "error"):
-            status = "error"
-            result["status"] = status
-            result.setdefault("error", "执行器返回了未知状态")
-        self._complete_with_retry(task, status, result)
+        if outcome is None:
+            logger.warning("任务 %s 等待配置时心跳失效，放弃执行", task.task_id)
+            return
+        if heartbeat.lost.is_set():
+            logger.warning("任务 %s 心跳已失效，丢弃执行结果", task.task_id)
+            return
 
-    def _run_with_timeout(self, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        result = dict(outcome.result)
+        if outcome.status == "error":
+            instance_id = task.payload.get("instance_id")
+            if isinstance(instance_id, str) and instance_id and not result.get("instance_id"):
+                result["instance_id"] = instance_id
+        self._complete_with_retry(task, outcome.status, result)
+
+    def _produce_outcome(
+        self,
+        task: Task,
+        heartbeat: Heartbeat,
+    ) -> ExecutionResult | None:
+        agent_config: Config | None = None
+        if self._registry.requires_agent_config(task.executor):
+            resolved = self._resolve_agent_config(task, heartbeat)
+            if resolved is None:
+                return None
+            if isinstance(resolved, str):
+                return self._failure(task, f"agent 配置无效: {resolved}")
+            agent_config = resolved
+            if heartbeat.lost.is_set():
+                return None
+        try:
+            return self._run_with_timeout(
+                lambda: self._registry.execute(task.executor, task.payload, agent_config)
+            )
+        except Exception as exc:  # noqa: BLE001 - 单任务失败必须回传
+            logger.exception("任务 %s 执行失败", task.task_id)
+            return self._failure(task, f"{type(exc).__name__}: {exc}")
+
+    def _resolve_agent_config(
+        self,
+        task: Task,
+        heartbeat: Heartbeat,
+    ) -> Config | str | None:
+        config_id = task.agent_config_id
+        if not isinstance(config_id, str) or not config_id.strip():
+            return "任务缺少 agent_config_id"
+        delay = self._retry_delay
+        while not heartbeat.lost.is_set():
+            try:
+                response = self._client.get_agent_config(config_id)
+            except AgentLabError as exc:
+                if not self._is_retryable_config_error(exc):
+                    return str(exc)
+                logger.warning("任务 %s 拉取 agent 配置暂不可用: %s", task.task_id, exc)
+                if heartbeat.lost.wait(delay):
+                    return None
+                if delay:
+                    delay = min(delay * 2, 60.0)
+                continue
+            if heartbeat.lost.is_set():
+                return None
+            try:
+                return build_agent_config(response, config_id, self._config)
+            except ConfigError as exc:
+                return str(exc)
+        return None
+
+    @staticmethod
+    def _is_retryable_config_error(exc: AgentLabError) -> bool:
+        return exc.retryable or (exc.status_code is not None and exc.status_code >= 500)
+
+    @staticmethod
+    def _failure(task: Task, message: str) -> ExecutionResult:
+        result: dict[str, Any] = {"error": message}
+        instance_id = task.payload.get("instance_id")
+        if isinstance(instance_id, str) and instance_id:
+            result["instance_id"] = instance_id
+        return ExecutionResult(status="error", result=result)
+
+    def _run_with_timeout(self, call: Callable[[], ExecutionResult]) -> ExecutionResult:
         """在主线程用 SIGALRM 兜底 task_timeout；子线程测试环境跳过。"""
         timeout = self._config.task_timeout
         if timeout <= 0 or threading.current_thread() is not threading.main_thread():
@@ -138,6 +203,7 @@ class WorkerRuntime:
                 self._client.complete(
                     task.task_id,
                     self._config.platform.worker_id,
+                    task.attempt,
                     status,  # type: ignore[arg-type]
                     result,
                 )
@@ -154,6 +220,9 @@ class WorkerRuntime:
                 )
                 if delay:
                     time.sleep(delay)
+            except AgentLabLeaseLost as exc:
+                logger.warning("任务 %s 提交时执行已失效，丢弃结果: %s", task.task_id, exc)
+                return
             except AgentLabError as exc:
                 raise WorkerFatalError(f"任务 {task.task_id} 提交被拒绝: {exc}") from exc
 

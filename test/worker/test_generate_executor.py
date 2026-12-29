@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
+import pytest
 
 from agents.core.app_config import Config, ContainerSettings
 from worker.config import (
@@ -46,12 +46,17 @@ def test_generate_executor_delegates_to_run_task(monkeypatch):
         return {"status": "ok", "model_patch": "diff --git a/x b/x\n", "steps": 3}
 
     monkeypatch.setattr(swebench_generate, "run_task", fake_run_task)
-    executor = SwebenchGenerateExecutor(_agent_config())
+    executor = SwebenchGenerateExecutor()
+    executor_config = _agent_config()
 
-    result = executor.run({"instance_id": "demo__1", "image": "demo:latest"})
+    outcome = executor.run(
+        {"instance_id": "demo__1", "image": "demo:latest"},
+        executor_config,
+    )
 
-    assert result["status"] == "ok"
-    assert result["model_patch"].startswith("diff --git")
+    assert outcome.status == "ok"
+    assert outcome.result["model_patch"].startswith("diff --git")
+    assert "status" not in outcome.result
     assert captured["config"].llm.model == "demo-model"
     assert captured["payload"] == {"instance_id": "demo__1", "image": "demo:latest"}
 
@@ -63,27 +68,41 @@ def test_generate_executor_returns_error_record(monkeypatch):
         lambda config, payload: {"status": "error", "error": "image unavailable"},
     )
 
-    result = SwebenchGenerateExecutor(_agent_config()).run({"instance_id": "x"})
+    outcome = SwebenchGenerateExecutor().run({"instance_id": "x"}, _agent_config())
 
-    assert result == {"status": "error", "error": "image unavailable"}
+    assert outcome.status == "error"
+    assert outcome.result == {"error": "image unavailable"}
+
+
+def test_generate_executor_rejects_unknown_status(monkeypatch):
+    monkeypatch.setattr(
+        swebench_generate,
+        "run_task",
+        lambda config, payload: {"status": "weird", "answer": 1},
+    )
+
+    with pytest.raises(ValueError, match="status"):
+        SwebenchGenerateExecutor().run({"instance_id": "x"}, _agent_config())
 
 
 def test_registry_only_contains_enabled_generate():
-    registry = build_executors(_worker_config(), _agent_config())
+    registry = build_executors(_worker_config())
 
     assert registry.kinds == ["swebench_generate"]
     assert "safety" not in registry.kinds
+    assert registry.requires_agent_config("swebench_generate") is True
+
+
+def test_registry_rejects_missing_agent_config():
+    registry = build_executors(_worker_config())
+
+    with pytest.raises(ValueError, match="agent 配置"):
+        registry.execute("swebench_generate", {"instance_id": "x"})
 
 
 def test_safety_is_placeholder_not_registered():
     assert SafetyExecutor.kind == "safety"
-    assert "safety" not in build_executors(_worker_config(), _agent_config()).kinds
-
-
-def test_arms_no_longer_carry_worker_section():
-    for path in Path("configs/arms").glob("*.yaml"):
-        data = yaml.safe_load(path.read_text())
-        assert "worker" not in data, path
+    assert "safety" not in build_executors(_worker_config()).kinds
 
 
 def test_example_worker_config_loads():

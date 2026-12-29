@@ -1,4 +1,4 @@
-"""worker 本地配置与 agent 配置的分层加载。"""
+"""worker 本地配置。"""
 
 from __future__ import annotations
 
@@ -10,13 +10,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from agents.core.app_config import (
-    Config,
-    ConfigError,
-    ContainerSettings,
-    WorkerSettings,
-    load_config,
-)
+from agents.core.app_config import ConfigError, ContainerSettings
 
 DEFAULT_REPORT_DIR = "memory/worker/judge"
 
@@ -33,7 +27,7 @@ class PlatformSettings(_WorkerModel):
     base_url: str = Field(..., min_length=1)
     worker_id: str = Field(default_factory=default_worker_id, min_length=1)
     request_timeout: float = Field(40.0, gt=0)
-    claim_poll_timeout: float = Field(30.0, ge=0)
+    wait_seconds: float = Field(30.0, ge=0, le=60)
     poll_interval: float = Field(1.0, gt=0)
     heartbeat_interval: float = Field(10.0, gt=0)
 
@@ -95,25 +89,6 @@ def load_worker_config(path: str | Path) -> WorkerConfig:
         raise ConfigError(_format_validation_error(exc)) from exc
 
 
-def load_agent_config(path: str | Path) -> Config:
-    config = load_config(path)
-    if config.trace.enabled:
-        raise ConfigError("agent 配置必须关闭 trace")
-    return config
-
-
-def effective_agent_config(agent: Config, worker: WorkerConfig) -> Config:
-    """把 worker 本地的容器参数与任务超时注入 agent 配置。"""
-    return agent.model_copy(
-        update={
-            "worker": WorkerSettings(
-                container=worker.container,
-                task_timeout=worker.task_timeout,
-            )
-        }
-    )
-
-
 def _format_validation_error(exc: ValidationError) -> str:
     parts = []
     for error in exc.errors():
@@ -131,7 +106,5 @@ __all__ = [
     "SafetyExecutorSettings",
     "WorkerConfig",
     "default_worker_id",
-    "effective_agent_config",
-    "load_agent_config",
     "load_worker_config",
 ]

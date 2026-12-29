@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import Executor
+from agents.core.app_config import Config
+
+from .base import ExecutionResult, Executor
 
 
 class SafetyExecutor(Executor):
     kind = "safety"
 
-    def run(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def run(
+        self,
+        payload: dict[str, Any],
+        agent_config: Config | None = None,
+    ) -> ExecutionResult:
         raise NotImplementedError("safety 执行器尚未实现")
 
 

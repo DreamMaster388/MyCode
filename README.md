@@ -158,26 +158,26 @@ Bash 不进入逐次审批；开启内核沙箱时：
 MyCode 作为无状态 worker 从 AgentLab 拉取单实例任务：
 
 - AgentLab 负责数据集、agent 配置库、任务队列、判分调度与结果汇总；
-- worker 启动时加载本地 worker 配置（平台连接、执行器、容器、超时）与一份 agent 配置；claim 上报执行器能力，执行期间心跳续租，成功或失败都 complete；
+- worker 启动时加载本地 worker 配置（平台连接、执行器、容器、超时）；agent 配置按任务的 `agent_config_id` 从 AgentLab 解析，未覆盖字段用 `Config` 默认值。claim 上报执行器能力，执行期间心跳续租，成功或失败都 complete；
 - `swebench_generate` 薄适配现有单实例生成入口，在容器内生成补丁；`swebench_judge` 用任务载荷在本地组装单实例数据集，调官方 harness 离线判分；
 - 默认关闭容器网络；worker 不接入应用层安全模块，容器隔离是唯一安全边界；进程内串行；
-- `configs/worker.yaml` 是 worker 配置样例，`configs/arms/` 提供 `full`、`naive`、`bash-only` 三份 agent 配置样例；
+- `configs/worker.yaml` 是 worker 本地配置样例；不再保留本地 agent 配置；
 - Agent 循环当前在宿主机，文件读写与命令执行进入实例容器；agent 在容器内运行与内核沙箱实验后续接入。
 
 mock AgentLab 与验收：
 
 ```bash
 # 启动 worker（连 AgentLab 或 mock）
-python -m worker.main --config configs/worker.yaml --agent-config configs/arms/full.yaml
+python -m worker.main --config configs/worker.yaml
 
-# 启动 mock 平台（可带种子任务）
-python -m worker.mock_agent_lab --seed task.json
+# 启动 mock 平台（可带任务与 agent 配置的 seed）
+python -m worker.mock_agent_lab --seed seed.json
 
 # 一条真实 SWE-bench Lite 实例的生成→判分完整验收
 python -m worker.mock_agent_lab.acceptance
 ```
 
-验收会读取 `.env` 的 `LLM_MODEL_ID`、`LLM_BASE_URL` 覆盖 agent 配置的 `llm` 段，API key 仍由 `LLM_API_KEY` 提供；生成的 worker/agent 配置与产物落在 `memory/worker/acceptance-<时间>/`。直接启动 worker 时，模型与地址来自 agent 配置；本地 provider 与样例不一致时，需同步修改 agent 配置的 `llm` 段。
+验收按平台配置执行（六工具与 truncation/summary/recall 开启），模型与提示词使用 `Config` 默认值；API key 由 `LLM_API_KEY` 提供，产物落在 `memory/worker/acceptance-<时间>/`。
 
 ---
 
@@ -194,7 +194,7 @@ cp .env.example .env
 # 编辑 .env，至少填入 LLM_API_KEY
 ```
 
-当前没有独立交互入口。模型、地址、工具、上下文与安全开关在 agent 配置 YAML 的对应段中配置（可参考 `configs/arms/full.yaml`）；验证请运行测试，或按[评测系统](#4-评测系统)启动 worker / mock 平台。
+当前没有独立交互入口。工具与上下文治理由 AgentLab 按任务下发；模型、地址、提示词等固定使用 `Config` 默认值。验证请运行测试，或按[评测系统](#4-评测系统)启动 worker / mock 平台。
 
 ---
 
@@ -211,7 +211,6 @@ MyCode/
 │   ├── core/               # LLM 客户端、流式事件、配置
 │   ├── observability/      # trace 记录
 │   └── skill/              # 技能加载
-├── configs/arms/           # 三个评测臂的 agent 配置 YAML
 ├── configs/worker.yaml     # worker 本地配置样例
 ├── eval/                   # 单实例容器执行、容器工具与补丁提取
 ├── worker/                 # 无状态 worker、执行器与 mock AgentLab
@@ -251,7 +250,7 @@ CI 由 GitHub Actions 运行在 `.github/workflows/ci.yml`：在 `master`、`dev
 | --- | --- | --- |
 | `LLM_API_KEY` | 是 | 模型 API Key；敏感项只从环境变量读取 |
 
-模型 ID、服务地址、采样参数与超时在 agent 配置 YAML（如 `configs/arms/full.yaml`）的 `llm` 段配置。兼容 DeepSeek、Qwen、Kimi、智谱、Ollama 等 OpenAI 格式接口。
+模型 ID、服务地址、采样参数与超时使用 `Config` 默认值，当前没有本地或环境变量覆盖入口。
 
 ---
 

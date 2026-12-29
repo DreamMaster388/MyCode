@@ -69,11 +69,12 @@ def test_empty_patch_skips_harness(tmp_path, monkeypatch):
 
     monkeypatch.setattr(swebench_judge.subprocess, "run", fail)
 
-    result = _executor(tmp_path).run({"instance_id": "demo__1", "model_patch": ""})
+    outcome = _executor(tmp_path).run({"instance_id": "demo__1", "model_patch": ""})
 
-    assert result["status"] == "ok"
-    assert result["resolved"] is False
-    assert result["reason"] == "empty_patch"
+    assert outcome.status == "ok"
+    assert outcome.result["resolved"] is False
+    assert outcome.result["reason"] == "empty_patch"
+    assert "status" not in outcome.result
 
 
 def test_harness_success_parses_report(tmp_path, monkeypatch):
@@ -87,14 +88,15 @@ def test_harness_success_parses_report(tmp_path, monkeypatch):
 
     monkeypatch.setattr(swebench_judge.subprocess, "run", fake_run)
 
-    result = _executor(tmp_path).run(dict(INSTANCE))
+    outcome = _executor(tmp_path).run(dict(INSTANCE))
 
-    assert result["status"] == "ok"
-    assert result["resolved"] is True
-    assert result["tests"]["FAIL_TO_PASS"]["success"] == 1
-    assert result["tests"]["PASS_TO_PASS"]["success"] == 1
-    assert Path(result["report_path"]).exists()
-    assert Path(result["log_path"]).exists()
+    assert outcome.status == "ok"
+    assert outcome.result["resolved"] is True
+    assert outcome.result["tests"]["FAIL_TO_PASS"]["success"] == 1
+    assert outcome.result["tests"]["PASS_TO_PASS"]["success"] == 1
+    assert Path(outcome.result["report_path"]).exists()
+    assert Path(outcome.result["log_path"]).exists()
+    assert "status" not in outcome.result
 
     cmd = captured["cmd"]
     assert cmd[:3] == ["/usr/bin/python3", "-m", "swebench.harness.run_evaluation"]
@@ -119,11 +121,11 @@ def test_harness_failure_without_report_is_error(tmp_path, monkeypatch):
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1, "out", "boom"),
     )
 
-    result = _executor(tmp_path).run(dict(INSTANCE))
+    outcome = _executor(tmp_path).run(dict(INSTANCE))
 
-    assert result["status"] == "error"
-    assert "boom" in result["error"]
-    assert Path(result["log_path"]).exists()
+    assert outcome.status == "error"
+    assert "boom" in outcome.result["error"]
+    assert Path(outcome.result["log_path"]).exists()
 
 
 def test_infra_failure_is_error_not_unresolved(tmp_path, monkeypatch):
@@ -133,10 +135,10 @@ def test_infra_failure_is_error_not_unresolved(tmp_path, monkeypatch):
 
     monkeypatch.setattr(swebench_judge.subprocess, "run", fake_run)
 
-    result = _executor(tmp_path).run(dict(INSTANCE))
+    outcome = _executor(tmp_path).run(dict(INSTANCE))
 
-    assert result["status"] == "error"
-    assert result["reason"] == "infra_failure"
+    assert outcome.status == "error"
+    assert outcome.result["reason"] == "infra_failure"
 
 
 def test_harness_timeout_is_error(tmp_path, monkeypatch):
@@ -145,10 +147,10 @@ def test_harness_timeout_is_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(swebench_judge.subprocess, "run", fake_run)
 
-    result = _executor(tmp_path).run(dict(INSTANCE))
+    outcome = _executor(tmp_path).run(dict(INSTANCE))
 
-    assert result["status"] == "error"
-    assert "超时" in result["error"]
+    assert outcome.status == "error"
+    assert "超时" in outcome.result["error"]
 
 
 def test_resolve_configured_python(tmp_path):
@@ -175,7 +177,7 @@ def test_resolve_missing_python_fails(tmp_path, monkeypatch):
 
 
 def test_register_includes_judge_when_enabled(tmp_path):
-    from agents.core.app_config import Config, ContainerSettings
+    from agents.core.app_config import ContainerSettings
     from worker.config import (
         ExecutorsSettings,
         GenerateExecutorSettings,
@@ -201,9 +203,7 @@ def test_register_includes_judge_when_enabled(tmp_path):
         task_timeout=30,
     )
 
-    registry = build_executors(
-        worker,
-        Config(llm={"model": "m"}, trace={"enabled": False}),
-    )
+    registry = build_executors(worker)
 
     assert registry.kinds == ["swebench_generate", "swebench_judge"]
+    assert registry.requires_agent_config("swebench_judge") is False
